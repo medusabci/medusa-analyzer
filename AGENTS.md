@@ -4,7 +4,7 @@
 
 This document provides project context and general instructions for AI agents and coding assistants working in the MEDUSA Analyzer repository.
 
-Before analyzing, creating, modifying, or refactoring code, agents must read this document and **`code_conventions.md`**, located in the repository root. The latter defines the coding, documentation, and refactoring conventions that must be followed throughout development.
+Before analyzing, creating, modifying, or refactoring code, agents must read this document and **`code_conventions.md`**, located in the repository root. The latter defines the coding conventions, documentation, and refactoring conventions that must be followed throughout development.
 
 The objective is not merely to produce functional code, but also to maintain architectural consistency, facilitate the evolution of the project, and preserve the scientific correctness of its analyses.
 

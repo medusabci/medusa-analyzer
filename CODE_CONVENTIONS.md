@@ -63,6 +63,12 @@ Do not copy and paste complete widgets or reimplement shared logic simply to ada
 - Extract cohesive functionality into appropriately located modules. Preserve the existing repository structure rather than introducing parallel layers unnecessarily.
 - Use explicit type hints and predictable input/output contracts for functions and methods.
 - Prefer existing MEDUSA Kernel algorithms and common project utilities over duplicating their implementations.
+- Avoid excessive function decomposition and unnecessary abstraction. Modularity should improve readability, maintainability and reusability rather than increase fragmentation.
+- Keep logically related operations within a single cohesive function when extracting them does not provide a clear benefit in terms of readability, testability, maintainability or reuse. A function being used only once is not, by itself, a reason to inline it or extract it.
+- Avoid trivial helper functions, unnecessary wrappers and deeply nested chains of function calls. Do not create a separate helper for every intermediate step of a logical operation.
+- Prefer a reasonably sized, self-contained and well-documented function over multiple small functions that unnecessarily fragment a single logical operation. Scientific processing workflows should remain easy to follow in execution order.
+- Extract helper functions when they represent a distinct responsibility, encapsulate meaningful complexity, enable focused testing or provide genuine reuse. Preserve the separation between frontend and backend.
+- Do not enforce arbitrary limits on function length or the number of helper functions. Evaluate granularity based on logical cohesion, clarity and practical maintainability.
 
 ## 3. Documentation standards
 
@@ -191,6 +197,9 @@ Before finalizing a contribution or refactoring proposal, verify the following:
 - [ ] Does the proposed code respect the existing experiment and screen structure?
 - [ ] Have reusable widgets, shared modules and MEDUSA Kernel functions been considered before creating new code?
 - [ ] Are expensive computations kept outside the main GUI thread where applicable?
+- [ ] Has excessive function decomposition and unnecessary abstraction been avoided?
+- [ ] Does each extracted helper function provide a clear benefit in terms of responsibility, readability, testability, maintainability or reuse?
+- [ ] Can the execution flow be understood without navigating through unnecessary layers of function calls?
 
 ### Documentation and contracts
 
