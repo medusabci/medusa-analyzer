@@ -44,6 +44,8 @@ flowchart TD
 
 Each screen has its own widget and encapsulates the logic associated with that stage. All screens within the same experiment share a common state (`state`), allowing information and configuration settings to be passed between stages.
 
+In the EEG workflow, the Report step writes a JSON representation of the shared `state` to `config.json` in the results directory before advancing to Run Experiment. The file records the input paths and the selected preprocessing, segmentation, and feature extraction settings. Keeping `config.json` with the results makes it possible to review the settings and repeat the analysis using the original recordings.
+
 In addition, each experiment has two configuration files:
 
 - **`info.json`:** defines the experiment information, its screens, and the organization of its workflow.
