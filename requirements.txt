@@ -7,3 +7,4 @@ seaborn>=0.13
 h5py>=3.11
 mne>=1.13.2
 medusa-kernel @ git+https://github.com/medusabci/medusa-kernel.git@2.0
+
