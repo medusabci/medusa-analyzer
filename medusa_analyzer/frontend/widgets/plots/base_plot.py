@@ -222,6 +222,21 @@ class BasePlot(ABC):
         self.ax.spines["top"].set_visible(False)
         self.ax.spines["right"].set_visible(False)
 
+    def style_publication_axes(self) -> None:
+        ax = self.ax
+        ax.set_facecolor("white")
+        ax.figure.set_facecolor("white")
+        ax.set_axisbelow(True)
+        ax.grid(False)
+        ax.grid(True, axis="y", color="#E5E5E5", linewidth=0.5, linestyle="-")
+        ax.spines[["top", "right"]].set_visible(False)
+        ax.spines[["bottom", "left"]].set_linewidth(0.75)
+        ax.tick_params(direction="out", width=0.75, length=3, colors="black",
+                       labelsize=max(6, self.plot_params.get("font_size", 10) - 1))
+        for axis in (ax.xaxis, ax.yaxis):
+            axis.labelpad = 6
+            axis.label.set_color("black")
+
     def safe_set_lim(self, method: str, lim) -> None:
         if not isinstance(lim, (list, tuple)) or len(lim) != 2:
             return

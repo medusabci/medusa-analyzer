@@ -5,6 +5,7 @@ import re
 
 import numpy as np
 import scipy.io
+from ..plot_style import GROUP_MARKERS, group_color
 from .base_plot import BasePlot
 
 class ScatterPlot(BasePlot):
@@ -100,27 +101,37 @@ class ScatterPlot(BasePlot):
             print("[WARN] No scatter data to plot.")
             return
 
-        size = self.plot_params.get("marker_size", 60)
+        size = self.plot_params.get("marker_size", 30)
         alpha = self.plot_params.get("alpha", 0.8)
-
-        for group, (x_values, y_values) in self._points.items():
-            color = colors.get(group) if isinstance(colors, dict) else None
-            self.ax.scatter(x_values, y_values, s=size, alpha=alpha, label=group, color=color)
+        order = {group: i for i, group in enumerate(colors or self._points)}
+        for i, (group, (x_values, y_values)) in enumerate(self._points.items()):
+            index = order.get(group, i)
+            color = (colors or {}).get(group) or group_color(index)
+            hollow = index >= len(GROUP_MARKERS)
+            self.ax.scatter(x_values, y_values, s=size, alpha=alpha, label=group,
+                            marker=GROUP_MARKERS[index % len(GROUP_MARKERS)],
+                            facecolors="none" if hollow else color,
+                            edgecolors=color if hollow else "#242424",
+                            linewidths=1.1 if hollow else 0.45, zorder=3)
 
         if self.plot_params.get("show_line", False):
-            all_x = np.concatenate([values[0] for values in self._points.values()])
-            all_y = np.concatenate([values[1] for values in self._points.values()])
+            x = np.concatenate([values[0] for values in self._points.values()])
+            y = np.concatenate([values[1] for values in self._points.values()])
+            if np.ptp(x) > 0:
+                centered = x - x.mean()
+                slope = centered @ (y - y.mean()) / (centered @ centered)
+                endpoints = np.array([x.min(), x.max()])
+                self.ax.plot(endpoints, y.mean() + slope * (endpoints - x.mean()),
+                             linewidth=1.1, color="#333333", zorder=2)
 
-            if len(all_x) > 1:
-                coeffs = np.polyfit(all_x, all_y, 1)
-                x_line = np.linspace(all_x.min(), all_x.max(), 100)
-                y_line = coeffs[0] * x_line + coeffs[1]
-                self.ax.plot(x_line, y_line, linestyle="-", linewidth=1, color="red")
-
-        self.ax.legend(frameon=False)
+        self.ax.margins(x=0.06, y=0.09)
+        if len(self._points) > 1:
+            self.ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=False,
+                           fontsize=max(6, self.plot_params.get("font_size", 10) - 1),
+                           handlelength=1, handletextpad=0.5, ncol=1 if len(self._points) <= 10 else 2)
         self.safe_set_lim("set_xlim", self.plot_params.get("xlim"))
         self.safe_set_lim("set_ylim", self.plot_params.get("ylim"))
-        self.apply_grid_and_spines(axis="y")
+        self.style_publication_axes()
         self.save_limits()
 
     # ---------- helpers ----------

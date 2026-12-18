@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import Signal
-from PySide6.QtGui import QColor
+from ..plot_style import group_color as default_group_color
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QInputDialog, QLineEdit, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
 
@@ -89,7 +89,6 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
 
         self.state = state
         self.config = defaults.get("load_features", {})
-        self.group_definition_config = defaults.get("group_definition", {})
         self.required_folder_name = str(self.config.get("required_folder_name", "derivatives"))
         self.required_config_file = str(self.config.get("required_config_file", "config.json"))
         self.analysis_modes = self.config["analysis_modes"]
@@ -537,9 +536,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
             selected_recording = str(selected_recording)
 
 
-        saturation = int(self.group_definition_config.get("default_color_saturation", 220))
-        value = int(self.group_definition_config.get("default_color_value", 225))
-        group_color = QColor.fromHsv(0, saturation, value).name().upper()
+        group_color = default_group_color(0)
         group_id = "group_1"
 
         self.state["plot_features_nocomparison_recording"] = selected_recording

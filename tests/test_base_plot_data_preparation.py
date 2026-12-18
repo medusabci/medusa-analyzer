@@ -231,5 +231,26 @@ class BasePlotDataPreparationTests(unittest.TestCase):
             self.assertEqual(to_hex(psd_ax.lines[0].get_color()).upper(), "#123456")
 
 
+class PublicationPlotTests(unittest.TestCase):
+    def test_scatter_distinguishes_groups_with_identical_colors_and_constant_x(self):
+        ax = Figure().subplots()
+        plot = ScatterPlot(ax, {"show_line": True})
+        plot._points = {str(i): (np.ones(2), np.array([i, i + 1])) for i in range(20)}
+        plot.draw(dict.fromkeys(plot._points, "#0072B2"))
+        self.assertEqual(len(ax.lines), 0)
+        symbols = {(c.get_paths()[0].vertices.tobytes(), len(c.get_facecolors())) for c in ax.collections}
+        self.assertEqual(len(symbols), 20)
+
+    def test_violin_preserves_values_and_jitter_on_redraw(self):
+        ax = Figure().subplots()
+        plot = ViolinPlot(ax)
+        plot._group_values = {"A": np.array([1., 2., 2., 3.]), "B": np.array([4.])}
+        plot.draw()
+        points = ax.collections[1].get_offsets().copy()
+        np.testing.assert_array_equal(points[:, 1], plot._group_values["A"])
+        plot.draw()
+        np.testing.assert_array_equal(points, ax.collections[1].get_offsets())
+
+
 if __name__ == "__main__":
     unittest.main()
