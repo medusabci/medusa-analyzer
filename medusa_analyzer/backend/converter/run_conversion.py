@@ -186,10 +186,15 @@ def file_to_bids(input_path: Path, output_path: Path, bids_entities: dict[str, s
     input_path = Path(input_path)
     output_path = Path(output_path)
 
-    if str(input_path).endswith(('.h5', '.rec.bson', '.rec.json')):
-        data = Recording.load(str(input_path))
+    if str(input_path).lower().endswith((".h5", ".bson", ".rec.json")):
+        data = _load_medusa_recording(input_path)
+
         if bids_entities:
-            data.bids = _bids_info_from_entities(bids_entities, existing=getattr(data, "bids", None))
+            data.bids = _bids_info_from_entities(
+                bids_entities,
+                existing=getattr(data, "bids", None),
+            )
+
         _convert_medusa_to_mpl(data, output_path)
     else:
         entities = dict(bids_entities or {})

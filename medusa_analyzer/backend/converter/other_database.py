@@ -286,7 +286,7 @@ def build_other_database_bids(context: ConversionContext, output_path: str | Pat
     context.output_root = str(output_root)
 
     output_root.mkdir(parents=True, exist_ok=True)
-    _progress(progress_callback, 0)
+    _progress(progress_callback, 3)
     _log(log_callback, "Building BIDS structure from mapped Other DB files...", "")
     for warning in context.warnings:
         _log(log_callback, warning, "warning")
@@ -335,7 +335,7 @@ def build_other_database_bids(context: ConversionContext, output_path: str | Pat
         })
 
         _progress(progress_callback, int(5 + 90 * ((index + 1) / len(context.records))))
-        _log(log_callback, f"[{record.source_relative_path}] converted to {record.target_relative_path}", "")
+        _log(log_callback, f"[{record.source_relative_path}] Converted to {record.target_relative_path}", "")
 
     _ensure_participants(output_root, participants)
     for folder, rows in scans_by_folder.items():

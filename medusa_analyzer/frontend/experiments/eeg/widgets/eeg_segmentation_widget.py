@@ -1656,6 +1656,21 @@ class EEGSegmentationWidget(QScrollArea):
             return []
         return [response for response in responses if self._valid_response_value(response)]
 
+    def _update_response_visibility(self) -> None:
+        event_responses = self.state.get("event_responses")
+        has_responses = isinstance(event_responses, dict) and any(
+            self._valid_response_value(response)
+            for responses in event_responses.values()
+            if isinstance(responses, list)
+            for response in responses
+        )
+
+        self.segment_by_response_checkbox.setVisible(has_responses)
+        self.segment_by_response_checkbox.setEnabled(has_responses)
+        if not has_responses and self.segment_by_response_checkbox.isChecked():
+            self.segment_by_response_checkbox.setChecked(False)
+            self.state.setdefault("segmentation", {})["segment_by_response"] = False
+
     def _expand_events_by_response(self, event_names: list[str]) -> list[str]:
         expanded_events: list[str] = []
         for event_name in event_names:
@@ -1726,6 +1741,7 @@ class EEGSegmentationWidget(QScrollArea):
         return list(dict.fromkeys(duration_events)), list(dict.fromkeys(instant_events))
 
     def _refresh_events(self) -> None:
+        self._update_response_visibility()
         duration_events, instant_events = self._event_names()
         signature = (tuple(duration_events), tuple(instant_events))
         segmentation = self.state["segmentation"]
