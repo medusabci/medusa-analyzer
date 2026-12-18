@@ -6,12 +6,13 @@ import matplotlib.colors as mcolors
 import numpy as np
 import scipy.io
 
+from ..plot_style import group_color
 from .base_plot import BasePlot
 
 
 class ViolinPlot(BasePlot):
     """
-    Violin plot for per-group distributions (Seaborn backend).
+    Violin plot for per-group distributions.
     """
 
     def __init__(self, ax, plot_params=None, tabs_widget=None):
@@ -88,67 +89,53 @@ class ViolinPlot(BasePlot):
             print("[WARN] No ViolinPlot data to plot.")
             return
 
-        try:
-            import pandas as pd
-            import seaborn as sns
-        except ImportError as error:
-            raise ImportError("ViolinPlot requires pandas and seaborn. Install the project requirements.") from error
+        group_order = list(self._group_values)
+        opacity = self.plot_params.get("violin_transparency", 0.32)
+        strip = self.plot_params.get("plot_strip", True)
+        box = self.plot_params.get("plot_boxplot", True)
+        median = self.plot_params.get("plot_median_line", True)
+        order = {group: i for i, group in enumerate(colors or group_order)}
+        for i, group in enumerate(group_order):
+            values = np.asarray(self._group_values[group])
+            color = (colors or {}).get(group) or group_color(order.get(group, i))
+            edge = tuple(0.68 * np.asarray(mcolors.to_rgb(color)))
+            # Separate density, quartiles and raw observations to avoid occlusion.
+            if np.ptp(values) > 0:
+                center = i - 0.09 if strip else i
+                body = self.ax.violinplot(values, positions=[center], widths=0.72,
+                                          showextrema=False)["bodies"][0]
+                if strip:
+                    vertices = body.get_paths()[0].vertices
+                    vertices[:, 0] = np.minimum(vertices[:, 0], center)
+                body.set_alpha(None)
+                body.set_facecolor(mcolors.to_rgba(color, opacity))
+                body.set_edgecolor(edge)
+                body.set_linewidth(0.9)
+            elif not strip and not box:
+                self.ax.plot(i, values[0], "o", color=color, markeredgecolor=edge)
 
-        # Create a dataframe for seaborn
-        df = pd.DataFrame([{"group": group, "value": value}
-            for group, values in self._group_values.items()
-            for value in values])
+            if strip:
+                jitter = np.random.default_rng(i).uniform(0.12, 0.39, values.size)
+                self.ax.scatter(i + jitter, values, s=16, facecolors=color, edgecolors="#242424",
+                                linewidths=0.35, alpha=0.8, zorder=3)
+            if box:
+                self.ax.boxplot(values, positions=[i], widths=0.105, patch_artist=True,
+                                manage_ticks=False, showfliers=not strip, zorder=4,
+                                boxprops={"facecolor": "white", "edgecolor": "#333333", "linewidth": 0.8},
+                                medianprops={"color": "black", "linewidth": 1.4, "visible": median},
+                                whiskerprops={"color": "#333333", "linewidth": 0.8},
+                                capprops={"color": color, "linewidth": 1.2},
+                                flierprops={"markersize": 3, "markeredgecolor": edge})
+            elif median:
+                self.ax.hlines(np.median(values), i - 0.25, i, color="black", linewidth=1.4, zorder=5)
+            if self.plot_params.get("plot_mean_line", False):
+                self.ax.hlines(np.mean(values), i - 0.25, i + 0.07, color="black",
+                               linestyles="--", linewidth=1, zorder=5)
 
-        # Obtain colors for each group
-        group_order = list(self._group_values.keys())
-        violin_alpha = self.plot_params.get("violin_transparency", 0.6)
-        palette = None
-        if isinstance(colors, dict):
-            palette = {group: mcolors.to_rgba(colors.get(group, "#999999"), alpha=violin_alpha)
-                for group in group_order}
-
-        # Plot violin
-        sns.violinplot(data=df, x="group", y="value", hue="group", order=group_order, ax=self.ax,
-            palette=palette, inner=None, cut=2, linewidth=1, saturation=1, zorder=1)
-
-        plot_strip = bool(self.plot_params.get("plot_strip", True))
-        if plot_strip:
-            # Strip
-            sns.stripplot(data=df, x="group", y="value", hue="group", order=group_order, ax=self.ax,
-                palette=palette, edgecolor="#000000", linewidth=0.3, size=7, jitter=True, alpha=0.7,
-                zorder=10, legend=False)
-
-        plot_boxplot = bool(self.plot_params.get("plot_boxplot", True))
-        if plot_boxplot:
-            # Boxplot overlay optional, colored with the exact group color when available.
-            for index, group in enumerate(group_order):
-                group_values = df.loc[df["group"] == group, "value"].dropna().to_numpy()
-                if group_values.size == 0:
-                    continue
-                color = colors.get(group, "#222222") if isinstance(colors, dict) else "#222222"
-                self.ax.boxplot(group_values, positions=[index], widths=0.15, patch_artist=True,
-                    showcaps=True, showfliers=False,
-                    boxprops={"facecolor": "none", "edgecolor": color, "linewidth": 1.2, "zorder": 20},
-                    medianprops={"color": color, "linewidth": 1.5, "zorder": 21},
-                    whiskerprops={"color": color, "linewidth": 1.1, "zorder": 20},
-                    capprops={"color": color, "linewidth": 1.1, "zorder": 20})
-
-        # ---- Mean / Median lines (optional) ----
-        plot_mean = bool(self.plot_params.get("plot_mean_line", False))
-        plot_median = bool(self.plot_params.get("plot_median_line", False))
-        if plot_mean or plot_median:
-            means = df.groupby("group")["value"].mean()
-            medians = df.groupby("group")["value"].median()
-
-            half_width = 0.25  # controls line length inside violin
-            for index, group in enumerate(group_order):
-                if plot_mean and group in means:
-                    self.ax.hlines(y=means[group], xmin=index - half_width, xmax=index + half_width,
-                        colors="black", linestyles="--", linewidth=1.2, zorder=2)
-
-                if plot_median and group in medians:
-                    self.ax.hlines(y=medians[group], xmin=index - half_width, xmax=index + half_width,
-                        colors="black", linestyles=":", linewidth=1.2, zorder=2)
+        self.ax.set_xticks(range(len(group_order)), group_order)
+        self.ax.set_xlim(-0.56, len(group_order) - 0.44)
+        if len(group_order) > 6 or max(map(len, group_order)) > 18:
+            self.ax.set_xticklabels(group_order, rotation=55, ha="right", rotation_mode="anchor")
 
         stats_checkbox = bool(self.plot_params.get("plot_stats", False))
         current_tab = self.current_tab()
@@ -158,11 +145,9 @@ class ViolinPlot(BasePlot):
 
             pairs = list(itertools.combinations(group_order, 2))
             pairwise_res = current_tab.statistics["statistical_results"]["pairwise"]
-            y_max = df["value"].max()
-            if pd.isna(y_max):
-                return
-
-            y_range = y_max - df["value"].min()
+            all_values = np.concatenate(list(self._group_values.values()))
+            y_max = all_values.max()
+            y_range = np.ptp(all_values)
             h_line = y_max + 0.05 * y_range
             step = 0.08 * y_range
 
@@ -188,7 +173,7 @@ class ViolinPlot(BasePlot):
                     line_count += 1
 
         self.safe_set_lim("set_ylim", self.plot_params.get("ylim"))
-        self.apply_grid_and_spines(axis="y")
+        self.style_publication_axes()
         self.save_limits()
 
     def prepare_stats_data(self, current_tab) -> None:
