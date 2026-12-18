@@ -46,6 +46,54 @@
   "plots": {
     "available_plot_types": [
       {
+        "id": "connectivity_heatmap",
+        "title": "Connectivity heatmap",
+        "plot_class": "ConnectivityPlot",
+        "compatible_experiments": ["eeg"],
+        "allowed_features": ["aec", "iac", "plv", "pli", "wpli"],
+        "default_params": {
+          "visualization": [
+            {"id": "title", "title": "Title", "type": "text", "default": "{feature_title}"},
+            {"id": "title_size", "title": "Title size", "type": "int", "default": 14, "min": 6, "max": 36},
+            {"id": "font_size", "title": "Channel font size", "type": "int", "default": 8, "min": 4, "max": 24},
+            {"id": "colormap", "title": "Colormap", "type": "combo", "default": "viridis", "options": [{"id": "viridis", "title": "viridis"}, {"id": "plasma", "title": "plasma"}, {"id": "inferno", "title": "inferno"}, {"id": "magma", "title": "magma"}, {"id": "cividis", "title": "cividis"}, {"id": "turbo", "title": "turbo"}, {"id": "coolwarm", "title": "coolwarm"}, {"id": "RdBu_r", "title": "RdBu_r"}]},
+            {"id": "keep_percent", "title": "Strongest links (%)", "type": "int", "default": 100, "min": 1, "max": 100}
+          ]
+        }
+      },
+      {
+        "id": "connectivity_scalp",
+        "title": "Scalp connectivity",
+        "plot_class": "ConnectivityPlot",
+        "compatible_experiments": ["eeg"],
+        "allowed_features": ["aec", "iac", "plv", "pli", "wpli"],
+        "default_params": {
+          "visualization": [
+            {"id": "title", "title": "Title", "type": "text", "default": "{feature_title}"},
+            {"id": "title_size", "title": "Title size", "type": "int", "default": 14, "min": 6, "max": 36},
+            {"id": "font_size", "title": "Channel font size", "type": "int", "default": 8, "min": 4, "max": 24},
+            {"id": "colormap", "title": "Colormap", "type": "combo", "default": "viridis", "options": [{"id": "viridis", "title": "viridis"}, {"id": "plasma", "title": "plasma"}, {"id": "inferno", "title": "inferno"}, {"id": "magma", "title": "magma"}, {"id": "cividis", "title": "cividis"}, {"id": "turbo", "title": "turbo"}, {"id": "coolwarm", "title": "coolwarm"}, {"id": "RdBu_r", "title": "RdBu_r"}]},
+            {"id": "keep_percent", "title": "Strongest links (%)", "type": "int", "default": 10, "min": 1, "max": 100}
+          ]
+        }
+      },
+      {
+        "id": "connectivity_circle",
+        "title": "Circular connectivity",
+        "plot_class": "ConnectivityPlot",
+        "compatible_experiments": ["eeg"],
+        "allowed_features": ["aec", "iac", "plv", "pli", "wpli"],
+        "default_params": {
+          "visualization": [
+            {"id": "title", "title": "Title", "type": "text", "default": "{feature_title}"},
+            {"id": "title_size", "title": "Title size", "type": "int", "default": 14, "min": 6, "max": 36},
+            {"id": "font_size", "title": "Channel font size", "type": "int", "default": 8, "min": 4, "max": 24},
+            {"id": "colormap", "title": "Colormap", "type": "combo", "default": "viridis", "options": [{"id": "viridis", "title": "viridis"}, {"id": "plasma", "title": "plasma"}, {"id": "inferno", "title": "inferno"}, {"id": "magma", "title": "magma"}, {"id": "cividis", "title": "cividis"}, {"id": "turbo", "title": "turbo"}, {"id": "coolwarm", "title": "coolwarm"}, {"id": "RdBu_r", "title": "RdBu_r"}]},
+            {"id": "keep_percent", "title": "Strongest links (%)", "type": "int", "default": 10, "min": 1, "max": 100}
+          ]
+        }
+      },
+      {
         "id": "violin",
         "title": "Violin plot",
         "plot_class": "ViolinPlot",
@@ -64,12 +112,7 @@
           "ctm",
           "multiscale_sample_entropy",
           "lempel_ziv_complexity",
-          "multiscale_lempel_ziv_complexity",
-          "aec",
-          "iac",
-          "plv",
-          "wpli",
-          "pli"
+          "multiscale_lempel_ziv_complexity"
         ],
         "default_params": {
           "visualization": [
@@ -114,12 +157,7 @@
           "ctm",
           "multiscale_sample_entropy",
           "lempel_ziv_complexity",
-          "multiscale_lempel_ziv_complexity",
-          "aec",
-          "iac",
-          "plv",
-          "wpli",
-          "pli"
+          "multiscale_lempel_ziv_complexity"
         ],
         "default_params": {
           "visualization": [

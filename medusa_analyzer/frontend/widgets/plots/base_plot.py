@@ -121,7 +121,7 @@ class PlotDataIndex:
         return cls(records, ignored_recording_prefixes)
 
     def values_for(self, feature_id: str, band_id: str, subject_id: str, recording_id: str,
-        selected_channels: list[int], channel_count: int) -> list[PreparedValue]:
+        selected_channels: list[int], channel_count: int, *, matrix=False) -> list[PreparedValue]:
         feature_tokens = _feature_tokens(feature_id)
         band_token = _token(band_id)
         subject_key = _normalize_subject_id(subject_id)
@@ -134,7 +134,10 @@ class PlotDataIndex:
                 loaded = self._load(record.path)
                 if loaded is None:
                     continue
-                reduced = _reduce_loaded_parameter(loaded, feature_id, selected_channels, channel_count)
+                if matrix:
+                    reduced = _connectivity_matrix(loaded.values, feature_id, channel_count)
+                else:
+                    reduced = _reduce_loaded_parameter(loaded, feature_id, selected_channels, channel_count)
                 if reduced is not None:
                     values.append(reduced)
 
@@ -345,7 +348,7 @@ class BasePlot(ABC):
 
 
 def _prepare_grouped_plot_data(state: dict[str, Any], feature_id: str, band_id: str,
-    selected_channels: list[int], data_index: PlotDataIndex | None = None) -> PreparedPlotData:
+    selected_channels: list[int], data_index: PlotDataIndex | None = None, *, matrix=False) -> PreparedPlotData:
     analysis_mode = _analysis_mode(state)
     groups = _groups_from_state(state)
     channel_count = len(_channel_names(state))
@@ -365,7 +368,7 @@ def _prepare_grouped_plot_data(state: dict[str, Any], feature_id: str, band_id: 
                 averaged_values = []
                 for subject_id in group_subjects:
                     combo_values = data_index.values_for(feature_id, band_id, subject_id, recording_id, channels,
-                        channel_count)
+                        channel_count, matrix=matrix)
                     combo_value = _average_values(combo_values)
                     if combo_value is not None:
                         averaged_values.append(combo_value)
@@ -388,7 +391,7 @@ def _prepare_grouped_plot_data(state: dict[str, Any], feature_id: str, band_id: 
                 averaged_values = []
                 for recording_id in group_recordings:
                     combo_values = data_index.values_for(feature_id, band_id, subject_id, recording_id, channels,
-                        channel_count)
+                        channel_count, matrix=matrix)
                     combo_value = _average_values(combo_values)
                     if combo_value is not None:
                         averaged_values.append(combo_value)
@@ -469,7 +472,7 @@ def _groups_from_state(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
 
 def _channel_names(state: dict[str, Any]) -> list[str]:
     channels = state.get("channel_names")
-    if isinstance(channels, list):
+    if isinstance(channels, list) and channels:
         return [str(channel) for channel in channels]
 
     config_data = state.get("plot_features_config")
@@ -618,6 +621,17 @@ def _reduce_loaded_parameter(loaded: _LoadedParameter, feature_id: str, selected
     return _reduce_scalar_value(loaded.values, feature_id, selected_channels, channel_count)
 
 
+def _connectivity_matrix(values, feature_id, channel_count):
+    # Kernel IAC adds a sample axis after the two channel axes.
+    shape = (channel_count, channel_count)
+    if _token(feature_id) == "iac" and values.ndim >= 3 and values.shape[-3:-1] == shape:
+        values = _nanmean_axis(values, -1)
+    if not channel_count or values.shape[-2:] != shape:
+        return None
+    matrix = _nanmean_axis(values.reshape(-1, *shape), 0)
+    return PreparedValue(matrix) if np.isfinite(matrix).any() else None
+
+
 def _reduce_scalar_value(values: np.ndarray, feature_id: str, selected_channels: list[int],
     channel_count: int) -> PreparedValue | None:
     array = _reduce_channels(values, feature_id, selected_channels, channel_count)
@@ -704,6 +718,9 @@ def _average_values(values: list[PreparedValue]) -> PreparedValue | None:
         if not np.isfinite(averaged_curve).any():
             return None
         return PreparedValue(values=np.asarray(averaged_curve, dtype=float), freqs=reference_freqs)
+
+    if values[0].values.ndim == 2:
+        return PreparedValue(_nanmean_axis(np.stack([v.values for v in values]), 0))
 
     scalars = []
     for value in values:

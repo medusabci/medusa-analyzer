@@ -8,6 +8,7 @@ from .base_plot import (
     PreparedPlotData,
     PreparedValue,
 )
+from .connectivity_plot import ConnectivityPlot
 from .erp_plot import ERPPlot
 from .epoch_data import (
     EpochDataIndex,
@@ -24,6 +25,7 @@ from .violin_plot import ViolinPlot
 
 __all__ = [
     "BasePlot",
+    "ConnectivityPlot",
     "ERPPlot",
     "EpochDataIndex",
     "LinePlot",

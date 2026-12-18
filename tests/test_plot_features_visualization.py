@@ -1,6 +1,8 @@
 import importlib
 import json
 import unittest
+from unittest.mock import patch
+from PySide6.QtGui import QImage
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -56,6 +58,65 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_connectivity_views(self):
+        import numpy as np
+        from medusa_analyzer.frontend.widgets.plots.connectivity_plot import strongest_links
+        from medusa_analyzer.frontend.widgets.plots.base_plot import _connectivity_matrix
+
+        matrix = np.array([[1, -.8, .2, .9], [-.8, 1, .4, .1],
+                           [.2, .4, 1, .3], [.9, .1, .3, 1]])
+        samples = np.stack([matrix, matrix * 3], axis=-1)
+        np.testing.assert_allclose(_connectivity_matrix(samples, "iac", 4).values, matrix * 2)
+        links = strongest_links(matrix, np.array([True, True, True, False]), 10)
+        self.assertEqual(np.isfinite(links).sum(), 2)
+        self.assertEqual(links[1, 0], -.8)
+
+        path = Path(visualization_module.__file__).parents[1] / "defaults.json"
+        defaults = json.loads(path.read_text(encoding="utf-8"))
+        with TemporaryDirectory() as folder:
+            _write_param(Path(folder), "sub-01", "ses-01", "aec", "alpha", [matrix.tolist()])
+            state = {
+                "derivatives_path": folder, "analysis_mode": "within",
+                "plot_selected_features": ["aec"], "plot_selected_subjects": ["sub-01"],
+                "channel_names": ["Fz", "Cz", "Pz", "Oz"],
+                "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+                "plot_features_config": {"experiment_id": "eeg", "preprocessing": {
+                    "selected_frequency_bands": [{"id": "alpha", "title": "Alpha"}]}},
+            }
+            widget = PlotFeaturesVisualizationWidget({}, defaults, state)
+            self.app.processEvents()
+            tab = widget.feature_tabs["aec"]
+            for feature in ("aec", "iac", "plv", "pli", "wpli"):
+                plots = widget._available_plots_for_feature(feature)
+                self.assertTrue({"violin", "scatter"}.isdisjoint(p["id"] for p in plots))
+            widget._select_channels(tab["channel_table"], [0, 1, 2])
+            for view in ("heatmap", "scalp", "circle"):
+                combo = tab["plot_combo"]
+                combo.setCurrentIndex(combo.findData("connectivity_" + view))
+                tab["dynamic_controls"]["keep_percent"]["control"].setValue(10)
+                tab["dynamic_controls"]["colormap"]["control"].setCurrentText("plasma")
+                tab["canvas"].draw()
+                ax = tab["figure"].axes[0]
+                self.assertEqual(ax.get_title(), "Rest", [t.get_text() for t in ax.texts])
+                if view == "heatmap":
+                    self.assertEqual(ax.get_xticklabels()[-1].get_color(), "#aaaaaa")
+                else:
+                    self.assertEqual(ax.texts[-1].get_color(), "#aaaaaa")
+
+            path = Path(folder) / "network.png"
+            tab["last_export"].update(width=6, height=4, dpi=120, path=str(path))
+            size = tab["figure"].get_size_inches().copy()
+            pixels = bytes(tab["canvas"].buffer_rgba())
+            dialog = visualization_module.QDialog
+            with patch.object(dialog, "exec", return_value=dialog.DialogCode.Accepted):
+                widget._export_feature_figure("aec")
+            saved = QImage(str(path))
+            self.assertEqual((saved.width(), saved.height()), (720, 480), tab["export_status"].text())
+            np.testing.assert_array_equal(tab["figure"].get_size_inches(), size)
+            tab["canvas"].draw()
+            self.assertTrue(bytes(tab["canvas"].buffer_rgba()) == pixels)
+            widget.close()
 
     def test_plot_type_combo_has_select_label(self):
         state = {

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
-from medusa_analyzer.frontend.widgets.plots import BasePlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
+from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
 
 
 class PlotFeaturesVisualizationWidget(QScrollArea):
@@ -261,6 +261,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         self.feature_tabs[feature_id] = {
             "page": page,
             "plot_combo": plot_combo,
+            "channel_note": channel_note,
+            "select_all": average_all_button,
             "available_plots": available_plots,
             "channel_table": channel_table,
             "band_combo": band_combo,
@@ -326,10 +328,19 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         current_plot_id = str(tab["plot_combo"].currentData() or "")
         stored_config = self.state.get("plot_feature_configs", {}).get(feature_id, {})
         stored_params = stored_config.get("visualization", {})
-        if stored_config.get("plot_type") != current_plot_id:
-            stored_params = {}
+        network = current_plot_id in ConnectivityPlot.views
+        tab["select_all"].setText("Select all" if network else "Average all")
+        tab["channel_note"].setText(
+            "Unselected channels appear in grey. Only links between selected channels are ranked."
+            if network else "Select one or more channels. Multiple selected channels will be averaged.")
         if not isinstance(stored_params, dict):
             stored_params = {}
+        previous = stored_config.get("plot_type")
+        if previous != current_plot_id:
+            if network and previous in ConnectivityPlot.views:
+                stored_params = {k: v for k, v in stored_params.items() if k != "keep_percent"}
+            else:
+                stored_params = {}
 
         for row, param in enumerate(params):
             param_id = str(param.get("id", ""))
@@ -520,7 +531,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             if not band_id:
                 self._draw_empty_plot(ax, visualization, "Select a band before plotting.")
                 return
-            if not selected_channels:
+            if not selected_channels and plot_id not in ConnectivityPlot.views:
                 self._draw_empty_plot(ax, visualization, "Select at least one channel before plotting.")
                 return
 
@@ -541,7 +552,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 plot.draw(y_data.colors_by_name())
                 return
 
-            if plot_id == "psd":
+            if plot_id in ConnectivityPlot.views:
+                plot = ConnectivityPlot(ax, visualization, plot_id)
+            elif plot_id == "psd":
                 plot = PSDPlot(ax, visualization)
             elif plot_id == "violin":
                 plot = ViolinPlot(ax, visualization)
@@ -558,7 +571,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             plot.load_prepared_data(prepared_data)
             plot.draw(prepared_data.colors_by_name())
         except Exception as error:
-            self._draw_empty_plot(ax, visualization, str(error))
+            figure.clear()
+            self._draw_empty_plot(figure.add_subplot(111), visualization, str(error))
         finally:
             figure.tight_layout()
 
@@ -660,8 +674,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             return
 
         try:
-            figure = tab["figure"]
-            figure.set_size_inches(width_spin.value(), height_spin.value())
+            figure = deepcopy(tab["figure"])
+            figure.set_size_inches(width_spin.value(), height_spin.value(), forward=False)
+            figure.tight_layout()
             Path(path_text).parent.mkdir(parents=True, exist_ok=True)
             figure.savefig(path_text, dpi=dpi_spin.value())
             tab["last_export"] = {"width": width_spin.value(), "height": height_spin.value(),
