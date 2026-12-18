@@ -33,6 +33,26 @@ class EEGRunPipelineParameterTests(unittest.TestCase):
 
         self.assertEqual(events["trial_type"].tolist(), ["rest"])
 
+    def test_event_response_status_distinguishes_missing_empty_and_present(self):
+        status, level = eeg_run_pipeline._event_response_status(
+            pd.DataFrame([{"trial_type": "rest"}])
+        )
+        self.assertIn("response column is missing", status)
+        self.assertEqual(level, "warning")
+
+        status, level = eeg_run_pipeline._event_response_status(
+            pd.DataFrame([{"trial_type": "rest", "response": ""},
+                          {"trial_type": "rest", "response": np.nan}])
+        )
+        self.assertIn("response column is empty", status)
+        self.assertEqual(level, "warning")
+
+        status, level = eeg_run_pipeline._event_response_status(
+            pd.DataFrame([{"trial_type": "rest", "response": 1}])
+        )
+        self.assertIn("1 non-empty value(s)", status)
+        self.assertEqual(level, "")
+
     def test_duration_segmentation_uses_duration_normalization_key_and_returns_ms(self):
         signal = np.ones((250, 2), dtype=float)
         times = np.arange(250) / 250

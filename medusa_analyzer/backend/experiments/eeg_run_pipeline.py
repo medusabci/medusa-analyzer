@@ -79,6 +79,11 @@ def run_eeg_feature_extraction(state,
             channs = data.data[datatype].channel_set.labels
             events = _load_events_for_recording(file['path'])
 
+            response_status, response_level = _event_response_status(events)
+            msg = f"[{subj_id}] {response_status}"
+            log_callback(msg, response_level)
+            execution_logs.append((f"[{response_level.upper()}] " if response_level else "") + msg)
+
             # Ensure consistent sampling frequency
             if fs != state['metadata']['sampling_frequency']:
                 error_found = True
@@ -388,6 +393,34 @@ def _load_events_for_recording(recording_path: str | Path) -> pd.DataFrame:
     return pd.DataFrame(columns=["onset", "duration", "trial_type"])
 
 
+def _event_response_status(events: pd.DataFrame) -> tuple[str, str]:
+    """Describe whether the loaded events contain usable response values."""
+    if events.empty:
+        return "No events were loaded; response cannot be checked.", "warning"
+
+    if "response" not in events.columns:
+        return (
+            f"Events loaded ({len(events)} row(s)); response column is missing.",
+            "warning",
+        )
+
+    response = events["response"]
+    empty_values = response.isna() | response.astype(str).str.strip().str.lower().isin(
+        {"", "n/a", "na", "nan", "none", "null"}
+    )
+    valid_count = int((~empty_values).sum())
+    if valid_count == 0:
+        return (
+            f"Events loaded ({len(events)} row(s)); response column is empty.",
+            "warning",
+        )
+
+    return (
+        f"Events loaded ({len(events)} row(s)); response has {valid_count} non-empty value(s).",
+        "",
+    )
+
+
 def _resolve_event(events, evt):
     if isinstance(evt, dict):
         if "trial_type" not in events.columns or "response" not in events.columns:
@@ -539,7 +572,7 @@ def save_outputs(data, file, band_name, evt, key, state):
     selected_folder.mkdir(exist_ok=True)
 
     if evt is not None:
-        evt = evt.replace('-', 'm').replace('_', '').replace('fullrecording','')
+        evt = evt.replace('-', '').replace('_', '').replace('fullrecording','')
 
     # Obtener info del sujeto y sesión desde el nombre del archivo base
     filename = file['relative_path']
