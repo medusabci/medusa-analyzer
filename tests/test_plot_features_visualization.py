@@ -59,6 +59,56 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_global_graph_violin_and_scatter(self):
+        from medusa_analyzer.graph_metrics import GRAPH_METRICS
+        path = Path(visualization_module.__file__).parents[1] / "defaults.json"
+        defaults = json.loads(path.read_text(encoding="utf-8"))
+        with TemporaryDirectory() as folder:
+            for name in ("densityplv", "efficiencyplv"):
+                _write_param(Path(folder), "sub-01", "ses-01", name, "alpha", [0.3, 0.6])
+            for name in ("densityaec", "efficiencyaec"):
+                _write_param(Path(folder), "sub-01", "ses-01", name, "alpha", [0.1, 0.3])
+            state = {
+                "derivatives_path": folder, "analysis_mode": "within",
+                "plot_selected_features": ["density", "efficiency"], "plot_selected_subjects": ["sub-01"],
+                "channel_names": ["Fz", "Cz"],
+                "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+                "plot_features_config": {"experiment_id": "eeg", "preprocessing": {
+                    "selected_frequency_bands": [{"id": "alpha", "title": "Alpha"}]}},
+            }
+            widget = PlotFeaturesVisualizationWidget({}, defaults, state)
+            self.app.processEvents()
+            for metric in GRAPH_METRICS:
+                plots = widget._available_plots_for_feature(metric)
+                self.assertEqual({p["id"] for p in plots}, {"violin", "scatter", "graph_comparison"})
+            tab = widget.feature_tabs["density"]
+            self.assertEqual(list(widget.feature_tabs), ["density", "efficiency"])
+            source = tab["source_combo"]
+            self.assertEqual([source.itemText(i) for i in range(source.count())], ["AEC", "PLV"])
+            source.setCurrentIndex(source.findData("plv"))
+            self.assertEqual(state["plot_feature_configs"]["density"]["selected_connectivity"], "plv")
+            tab["channel_table"].clearSelection()
+            for kind in ("violin", "scatter"):
+                combo = tab["plot_combo"]
+                combo.setCurrentIndex(combo.findData(kind))
+                widget._sync_feature_config("density")
+                self.assertFalse(tab["channel_table"].isEnabled())
+                ax = tab["figure"].axes[0]
+                self.assertTrue(ax.collections, [t.get_text() for t in ax.texts])
+            self.assertAlmostEqual(ax.collections[0].get_offsets()[0, 1], 0.45)
+            source.setCurrentIndex(source.findData("aec"))
+            self.assertAlmostEqual(tab["figure"].axes[0].collections[0].get_offsets()[0, 1], 0.2)
+            combo.setCurrentIndex(combo.findData("graph_comparison"))
+            self.assertTrue(source.isHidden())
+            self.assertTrue(tab["source_label"].isHidden())
+            ax = tab["figure"].axes[0]
+            self.assertEqual([t.get_text() for t in ax.get_xticklabels()], ["AEC", "PLV"])
+            self.assertEqual([round(line.get_ydata()[0], 2) for line in ax.lines], [0.2, 0.45])
+            combo.setCurrentIndex(combo.findData("violin"))
+            self.assertFalse(source.isHidden())
+            self.assertEqual(source.currentData(), "aec")
+            widget.close()
+
     def test_connectivity_views(self):
         import numpy as np
         from medusa_analyzer.frontend.widgets.plots.connectivity_plot import strongest_links

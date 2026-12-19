@@ -10,6 +10,37 @@ from medusa_analyzer.backend.experiments import eeg_run_pipeline
 
 
 class EEGRunPipelineParameterTests(unittest.TestCase):
+    def test_graph_complexity_handles_zero_diagonal_and_missing_edges(self):
+        for weight in (0., 0.5):
+            matrix = np.array([[0., 1., weight], [1., 0., 0.2], [weight, 0.2, 0.]])
+            self.assertGreater(eeg_run_pipeline._graph_complexity(matrix), 0)
+
+    def test_graph_outputs_round_trip_by_source_epoch_and_channel(self):
+        from medusa_analyzer.graph_metrics import GRAPH_METRICS, GLOBAL_METRICS
+        from medusa_analyzer.frontend.widgets.plots import PlotDataIndex
+
+        epochs = np.random.default_rng(42).normal(size=(3, 200, 5))
+        state = {"selected_features": ["plv", "iac", *sorted(GRAPH_METRICS)]}
+        params = eeg_run_pipeline.compute_parameters(epochs, 250, {"id": "alpha"}, state)
+        self.assertEqual(len(params), 2 + 2 * len(GRAPH_METRICS))
+        for source in ("plv", "iac"):
+            for metric in GRAPH_METRICS:
+                values = params[f"{metric}_{source}"]
+                self.assertEqual(values.shape, (3,) if metric in GLOBAL_METRICS else (3, 5))
+                self.assertTrue(np.isfinite(values).all(), (source, metric))
+        np.testing.assert_allclose(np.diagonal(params["plv"], axis1=1, axis2=2), 1)
+        with TemporaryDirectory() as folder:
+            file = {"relative_path": "sub-01/eeg/sub-01_task-rest_eeg.mpl"}
+            eeg_run_pipeline.save_outputs(params, file, "alpha", "rest", "parameters",
+                                           {"output_derivatives_path": folder})
+            index = PlotDataIndex.from_state({"derivatives_path": folder})
+            for feature in ("degree_plv", "degree_iac", "density_plv"):
+                count = 3 if feature == "density_plv" else 5
+                result = index.values_for(feature, "alpha", "sub-01", "task-rest_eeg", [1], count)
+                expected = params[feature] if feature == "density_plv" else params[feature][:, 1]
+                self.assertEqual(len(result), 1)
+                np.testing.assert_allclose(result[0].values, expected.mean())
+
     def test_load_events_for_recording_returns_empty_dataframe_when_missing(self):
         with TemporaryDirectory() as tmp_dir:
             recording = Path(tmp_dir) / "sub-01" / "eeg" / "sub-01_task-rest_eeg.mpl"

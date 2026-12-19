@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from medusa_analyzer.graph_metrics import GLOBAL_METRICS, graph_metric_id
 import json
 import os
 import re
@@ -649,7 +650,9 @@ def _connectivity_matrix(values, feature_id, channel_count):
 
 def _reduce_scalar_value(values: np.ndarray, feature_id: str, selected_channels: list[int],
     channel_count: int) -> PreparedValue | None:
-    array = _reduce_channels(values, feature_id, selected_channels, channel_count)
+    # Global graph arrays contain epochs only, even when epoch and channel counts coincide.
+    array = values if graph_metric_id(feature_id) in GLOBAL_METRICS else _reduce_channels(
+        values, feature_id, selected_channels, channel_count)
     mean_value = _nanmean(array)
     if mean_value is None:
         return None

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from medusa_analyzer.graph_metrics import CONNECTIVITY_IDS, GLOBAL_METRICS, GRAPH_METRICS, graph_metric_id
 from copy import deepcopy
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
-from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
+from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, GraphComparisonPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
 
 
 class PlotFeaturesVisualizationWidget(QScrollArea):
@@ -72,6 +73,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             config_data = self.state.get("plot_features_config")
             if isinstance(config_data, dict) and isinstance(config_data.get("selected_features"), list):
                 selected_features = [str(feature) for feature in config_data["selected_features"]]
+
+        selected_features = list(dict.fromkeys(graph_metric_id(f) for f in selected_features))
+        self._selected_metrics = selected_features
 
         self._pending_draw_features.clear()
         self._draw_scheduled = False
@@ -209,6 +213,14 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             band_combo.setEnabled(False)
         general_layout.addWidget(band_label)
         general_layout.addWidget(band_combo)
+        source_label = QLabel("Connectivity method")
+        source_label.setObjectName("panelTitle")
+        source_combo = QComboBox()
+        general_layout.addWidget(source_label)
+        general_layout.addWidget(source_combo)
+        comparison_note = QLabel("Markers show group medians. Vertical lines span the 25th to 75th percentiles.")
+        comparison_note.setWordWrap(True)
+        general_layout.addWidget(comparison_note)
         general_layout.addStretch()
 
         visualization_title = QLabel("Visualization options")
@@ -266,6 +278,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "available_plots": available_plots,
             "channel_table": channel_table,
             "band_combo": band_combo,
+            "source_label": source_label,
+            "source_combo": source_combo,
+            "comparison_note": comparison_note,
             "dynamic_layout": dynamic_layout,
             "dynamic_widget": dynamic_widget,
             "dynamic_controls": {},
@@ -300,6 +315,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
         self._rebuild_dynamic_controls(feature_id)
         plot_combo.currentIndexChanged.connect(lambda _index, feature=feature_id: self._rebuild_dynamic_controls(feature))
+        source_combo.currentIndexChanged.connect(lambda _index: self._sync_feature_config(feature_id))
         band_combo.currentIndexChanged.connect(lambda _index, feature=feature_id: self._sync_feature_config(feature))
         channel_table.itemSelectionChanged.connect(lambda feature=feature_id: self._sync_feature_config(feature))
         average_all_button.clicked.connect(lambda _checked=False, table=channel_table, feature=feature_id:
@@ -418,7 +434,10 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 control.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
                 layout.addWidget(control, row, 1)
 
-            tab["dynamic_controls"][param_id] = {"control": control, "type": param_type}
+            if previous == current_plot_id and param_id in ("x_label", "y_label"):
+                default_value = stored_config.get("axis_defaults", {}).get(param_id, default_value)
+            tab["dynamic_controls"][param_id] = {"control": control, "type": param_type,
+                                                 "default": default_value}
 
         layout.setColumnStretch(1, 1)
         self._sync_feature_config(feature_id)
@@ -463,8 +482,56 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             else:
                 visualization[param_id] = control.text()
 
+        x_feature, x_band = self._parse_feature_band_value(visualization.get("x_feature"))
+        comparison = plot_id == "graph_comparison"
+        tab["comparison_note"].setVisible(comparison)
+        sources = self._graph_sources(feature_id, selected_band)
+        if x_feature in GRAPH_METRICS:
+            x_sources = self._graph_sources(x_feature, x_band)
+            sources = [s for s in sources if s in x_sources] if feature_id in GRAPH_METRICS else x_sources
+        combo = tab["source_combo"]
+        uses_graph = feature_id in GRAPH_METRICS or x_feature in GRAPH_METRICS
+        for control in (combo, tab["source_label"]):
+            control.setVisible(uses_graph and not comparison)
+        if sources != [combo.itemData(i) for i in range(combo.count())]:
+            stored = self.state["plot_feature_configs"].get(feature_id, {})
+            previous = combo.currentData() or stored.get("selected_connectivity")
+            combo.blockSignals(True)
+            combo.clear()
+            for source in sources:
+                combo.addItem(self._feature_title(source), source)
+            combo.setCurrentIndex(max(0, combo.findData(previous)))
+            combo.blockSignals(False)
+        source = combo.currentData()
+        axis_defaults = {}
+        if uses_graph:
+            for axis, metric in (("x_label", x_feature), ("y_label", feature_id)):
+                data = tab["dynamic_controls"].get(axis)
+                if not data:
+                    continue
+                label = (tab["dynamic_controls"]["x_feature"]["control"].currentText()
+                         if axis == "x_label" and x_feature else
+                         f"{self._feature_title(feature_id)} - {tab['band_combo'].currentText()}")
+                if metric in GRAPH_METRICS and source and not comparison:
+                    label += f" ({self._feature_title(source)})"
+                if visualization[axis] == data["default"]:
+                    control = data["control"]
+                    control.blockSignals(True)
+                    control.setText(label)
+                    control.blockSignals(False)
+                    visualization[axis] = label
+                data["default"] = label
+                axis_defaults[axis] = label
+        if feature_id in GLOBAL_METRICS:
+            needs_channels = plot_id == "scatter" and bool(x_feature) and graph_metric_id(x_feature) not in GLOBAL_METRICS
+            tab["channel_table"].setEnabled(needs_channels)
+            tab["select_all"].setEnabled(needs_channels)
+            tab["channel_note"].setText("Channel selection applies only to the X parameter."
+                                        if needs_channels else "Global graph metrics use the whole network.")
+
         self.state.setdefault("plot_feature_configs", {})[feature_id] = {
             "plot_type": plot_id,
+            **({"selected_connectivity": source, "axis_defaults": axis_defaults} if uses_graph else {}),
             "selected_channels": selected_channels,
             "selected_band": selected_band,
             "visualization": visualization,
@@ -531,10 +598,25 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             if not band_id:
                 self._draw_empty_plot(ax, visualization, "Select a band before plotting.")
                 return
-            if not selected_channels and plot_id not in ConnectivityPlot.views:
+            if not selected_channels and plot_id not in ConnectivityPlot.views and tab["channel_table"].isEnabled():
                 self._draw_empty_plot(ax, visualization, "Select at least one channel before plotting.")
                 return
 
+            data_index = self._data_index_for_state()
+            if plot_id == "graph_comparison":
+                plot = GraphComparisonPlot(ax, visualization)
+                series = {self._feature_title(source): plot.prepare_grouped_data(
+                    self.state, f"{feature_id}_{source}", band_id, selected_channels, data_index)
+                    for source in self._graph_sources(feature_id, band_id)}
+                if not any(data.has_observations() for data in series.values()):
+                    self._draw_empty_plot(ax, visualization, "No observations for the selected methods.")
+                    return
+                plot.load_data(series)
+                plot.draw()
+                return
+
+            source = tab["source_combo"].currentData()
+            y_id = f"{feature_id}_{source}" if feature_id in GRAPH_METRICS else feature_id
             if plot_id == "scatter":
                 x_feature_id, x_band_id = self._parse_feature_band_value(visualization.get("x_feature"))
                 if not x_feature_id or not x_band_id:
@@ -542,8 +624,12 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                     return
 
                 plot = ScatterPlot(ax, visualization)
-                data_index = self._data_index_for_state()
-                y_data = plot.prepare_grouped_data(self.state, feature_id, band_id, selected_channels, data_index)
+                if x_feature_id in GRAPH_METRICS:
+                    if not source:
+                        self._draw_empty_plot(ax, visualization, "No shared connectivity method for these parameters.")
+                        return
+                    x_feature_id = f"{x_feature_id}_{source}"
+                y_data = plot.prepare_grouped_data(self.state, y_id, band_id, selected_channels, data_index)
                 x_data = plot.prepare_grouped_data(self.state, x_feature_id, x_band_id, selected_channels, data_index)
                 plot.load_prepared_data(y_data, x_data)
                 if not plot._points:
@@ -562,8 +648,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 self._draw_empty_plot(ax, visualization, f"{plot_id} plotting is not available yet.")
                 return
 
-            prepared_data = plot.prepare_grouped_data(self.state, feature_id, band_id, selected_channels,
-                self._data_index_for_state())
+            prepared_data = plot.prepare_grouped_data(self.state, y_id, band_id, selected_channels, data_index)
             if not prepared_data.has_observations():
                 self._draw_empty_plot(ax, visualization, "No observations found for this feature, band and selection.")
                 return
@@ -697,7 +782,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         for plot_info in self.plot_types:
             experiments = {str(item) for item in plot_info.get("compatible_experiments", [])}
             features = {str(item) for item in plot_info.get("allowed_features", [])}
-            if experiment_id in experiments and feature_id in features:
+            if experiment_id in experiments and graph_metric_id(feature_id) in features:
                 available.append(plot_info)
         return available
 
@@ -769,21 +854,33 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
         return self._filter_bands_with_parameter_data(feature_id, normalized)
 
+    def _graph_sources(self, feature_id, band_id):
+        if feature_id not in GRAPH_METRICS:
+            return []
+        index = self._data_index_for_state()
+        if index.records:
+            return [s for s in CONNECTIVITY_IDS if index.has_feature_band(f"{feature_id}_{s}", band_id)]
+        config = self.state.get("plot_features_config") or {}
+        selected = config.get("graph_sources") or config.get("selected_features", [])
+        return [s for s in CONNECTIVITY_IDS if s in selected]
+
     def _filter_bands_with_parameter_data(self, feature_id: str, bands: list[dict[str, str]]) -> list[dict[str, str]]:
         data_index = self._data_index_for_state()
         if not data_index.records:
             return bands
 
+        if feature_id in GRAPH_METRICS:
+            return [band for band in bands if self._graph_sources(feature_id, band["id"])]
         if not data_index.available_band_ids(feature_id):
             return []
 
         return [band for band in bands if data_index.has_feature_band(feature_id, band["id"])]
 
     def _feature_band_options(self) -> list[dict[str, str]]:
-        features = [str(feature) for feature in self.state.get("plot_selected_features", [])]
+        features = self._selected_metrics
         options = []
         for feature_id in features:
-            if feature_id == "psd":
+            if feature_id == "psd" or feature_id in CONNECTIVITY_IDS:
                 continue
             for band in self._bands_for_feature(feature_id):
                 title = f"{self._feature_title(feature_id)} - {band['title']}"
@@ -846,6 +943,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "pli": "PLI",
             "wpli": "wPLI",
         }
+        metric = graph_metric_id(feature_id)
+        if metric != feature_id:
+            return f"{self._feature_title(metric)} ({titles[feature_id.split('_')[-1]]})"
         return titles.get(feature_id, feature_id.replace("_", " ").title())
 
     def on_step_activated(self) -> None:

@@ -443,6 +443,84 @@
             "features": []
           }
         ]
+      },
+      {
+        "id": "graph_metrics",
+        "title": "Graph metrics",
+        "features": [
+          {
+            "id": "assortativity",
+            "title": "Assortativity",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "betweenness_centrality",
+            "title": "Betweenness centrality",
+            "subtitle": "Per channel for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "clustering_coefficient",
+            "title": "Clustering coefficient",
+            "subtitle": "Per channel for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "complexity",
+            "title": "Complexity",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "degree",
+            "title": "Degree",
+            "subtitle": "Per channel for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "density",
+            "title": "Density",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "efficiency",
+            "title": "Efficiency",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "eigen_centrality",
+            "title": "Eigen centrality",
+            "subtitle": "Per channel for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "modularity",
+            "title": "Modularity",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "participation_coefficient",
+            "title": "Participation coefficient",
+            "subtitle": "Per channel for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "path_length",
+            "title": "Path length",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          },
+          {
+            "id": "transitivity",
+            "title": "Transitivity",
+            "subtitle": "Global for each selected connectivity measure.",
+            "checked_by_default": false
+          }
+        ]
       }
     ]
   },

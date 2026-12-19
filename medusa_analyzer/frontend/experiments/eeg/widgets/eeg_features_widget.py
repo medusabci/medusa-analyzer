@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from medusa_analyzer.graph_metrics import CONNECTIVITY_IDS, GRAPH_METRICS
 import re
 from copy import deepcopy
 from typing import Any
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QCheckBox, QLabel, QVBoxLayout, QWidget
 
 from medusa_analyzer.frontend.experiments.eeg.widgets.frequency_bands_table import EEGFrequencyBandsTable
@@ -368,12 +370,31 @@ class EEGFeaturesWidget(FeaturesWidget):
         self.error_label.clear()
         self.error_label.hide()
 
+    def _apply_graph_dependency(self) -> None:
+        enabled = any(self.checkboxes[key].isChecked() for key in CONNECTIVITY_IDS if key in self.checkboxes)
+        for index, category in enumerate(self.config.get("categories", [])):
+            if category.get("id") == "graph_metrics":
+                self.category_tabs.setTabEnabled(index, enabled)
+                self.category_tabs.setTabToolTip(index, "" if enabled else
+                    "Select at least one measure in Connectivity features to enable graph metrics.")
+                break
+        if not enabled:
+            for key in GRAPH_METRICS.intersection(self.checkboxes):
+                checkbox = self.checkboxes[key]
+                with QSignalBlocker(checkbox):
+                    checkbox.setChecked(False)
+
     def _sync(self) -> None:
         # Sincroniza dependencias, guarda el estado final y recalcula si se
         # puede continuar al siguiente paso.
         self._apply_psd_dependency()
+        self._apply_graph_dependency()
         selected_features = self._selected_feature_ids()
         self.state["selected_features"] = selected_features
+        if GRAPH_METRICS.intersection(selected_features):
+            self.state["graph_sources"] = [s for s in CONNECTIVITY_IDS if s in selected_features]
+        else:
+            self.state.pop("graph_sources", None)
         self._sync_param_containers(selected_features)
         feature_params = self._rebuild_feature_params(selected_features)
         self._sync_absolute_band_power(selected_features, feature_params)

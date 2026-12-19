@@ -41,6 +41,42 @@ def _loaded_state() -> dict:
 
 
 class EEGFeaturesWidgetTests(unittest.TestCase):
+    def test_graph_tab_requires_connectivity_and_saves_selection(self):
+        from tempfile import TemporaryDirectory
+        from medusa_analyzer.frontend.utils import save_pipeline_config
+        from medusa_analyzer.graph_metrics import GRAPH_METRICS
+
+        state = _loaded_state()
+        widget = EEGFeaturesWidget({}, _eeg_defaults(), state)
+        tabs = widget.category_tabs
+        index = [tabs.tabText(i) for i in range(tabs.count())].index("Graph metrics")
+        self.assertFalse(tabs.isTabEnabled(index))
+        self.assertFalse(widget.checkboxes["degree"].isEnabled())
+        widget.checkboxes["plv"].setChecked(True)
+        self.assertTrue(tabs.isTabEnabled(index))
+        widget.checkboxes["aec"].setChecked(True)
+        for metric in GRAPH_METRICS:
+            widget.checkboxes[metric].setChecked(True)
+        widget.checkboxes["aec"].setChecked(False)
+        self.assertTrue(tabs.isTabEnabled(index))
+        self.assertTrue(widget.can_continue(), widget._validation_errors)
+        with TemporaryDirectory() as folder:
+            config = json.loads(save_pipeline_config(state, folder).read_text(encoding="utf-8"))
+        self.assertEqual(config["graph_sources"], ["plv"])
+        self.assertTrue(GRAPH_METRICS.issubset(config["selected_features"]))
+        widget.checkboxes["plv"].setChecked(False)
+        self.assertFalse(tabs.isTabEnabled(index))
+        self.assertTrue(widget.can_continue())
+        self.assertTrue(GRAPH_METRICS.isdisjoint(state["selected_features"]))
+        self.assertNotIn("graph_sources", state)
+        with TemporaryDirectory() as folder:
+            config = json.loads(save_pipeline_config(state, folder).read_text(encoding="utf-8"))
+        self.assertTrue(GRAPH_METRICS.isdisjoint(config["selected_features"]))
+        self.assertNotIn("graph_sources", config)
+        widget.checkboxes["wpli"].setChecked(True)
+        self.assertTrue(tabs.isTabEnabled(index))
+        self.assertFalse(any(widget.checkboxes[key].isChecked() for key in GRAPH_METRICS))
+
     @classmethod
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])

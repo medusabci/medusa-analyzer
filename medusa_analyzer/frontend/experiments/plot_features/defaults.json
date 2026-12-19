@@ -110,7 +110,19 @@
           "ctm",
           "multiscale_sample_entropy",
           "lempel_ziv_complexity",
-          "multiscale_lempel_ziv_complexity"
+          "multiscale_lempel_ziv_complexity",
+          "assortativity",
+          "betweenness_centrality",
+          "clustering_coefficient",
+          "complexity",
+          "degree",
+          "density",
+          "efficiency",
+          "eigen_centrality",
+          "modularity",
+          "participation_coefficient",
+          "path_length",
+          "transitivity"
         ],
         "default_params": {
           "visualization": [
@@ -155,7 +167,19 @@
           "ctm",
           "multiscale_sample_entropy",
           "lempel_ziv_complexity",
-          "multiscale_lempel_ziv_complexity"
+          "multiscale_lempel_ziv_complexity",
+          "assortativity",
+          "betweenness_centrality",
+          "clustering_coefficient",
+          "complexity",
+          "degree",
+          "density",
+          "efficiency",
+          "eigen_centrality",
+          "modularity",
+          "participation_coefficient",
+          "path_length",
+          "transitivity"
         ],
         "default_params": {
           "visualization": [
@@ -169,6 +193,67 @@
             {"id": "alpha", "title": "Opacity", "type": "float", "default": 0.8, "min": 0.0, "max": 1.0, "step": 0.05},
             {"id": "xlim", "title": "X limits", "type": "range", "default": [null, null]},
             {"id": "ylim", "title": "Y limits", "type": "range", "default": [null, null]}
+          ]
+        }
+      },
+      {
+        "id": "graph_comparison",
+        "title": "Compare connectivity methods",
+        "plot_class": "GraphComparisonPlot",
+        "compatible_experiments": [
+          "eeg"
+        ],
+        "allowed_features": [
+          "assortativity",
+          "betweenness_centrality",
+          "clustering_coefficient",
+          "complexity",
+          "degree",
+          "density",
+          "efficiency",
+          "eigen_centrality",
+          "modularity",
+          "participation_coefficient",
+          "path_length",
+          "transitivity"
+        ],
+        "default_params": {
+          "visualization": [
+            {
+              "id": "title",
+              "title": "Title",
+              "type": "text",
+              "default": ""
+            },
+            {
+              "id": "y_label",
+              "title": "Y label",
+              "type": "text",
+              "default": "{feature_title} - {band_title}"
+            },
+            {
+              "id": "font_size",
+              "title": "Axis font size",
+              "type": "int",
+              "default": 10,
+              "min": 6,
+              "max": 28
+            },
+            {
+              "id": "ylim",
+              "title": "Y limits",
+              "type": "range",
+              "default": [
+                null,
+                null
+              ]
+            },
+            {
+              "id": "show_points",
+              "title": "Show observations",
+              "type": "checkbox",
+              "default": true
+            }
           ]
         }
       },

@@ -6,6 +6,7 @@ import json
 
 from medusa.signal import frequency_filtering, spatial_filtering, artifact_removal, segmentation, transforms
 from medusa.signal.metrics import *
+from medusa_analyzer.graph_metrics import GRAPH_METRICS, GLOBAL_METRICS
 import pandas as pd
 import warnings
 from typing import Callable
@@ -692,6 +693,86 @@ def _band_label(band):
     return label.lower().replace(" ", "_")
 
 
+def _graph_complexity(weights):
+    from medusa import graph
+
+    # Kernel 2.0 checks W.all() before using only the strict upper triangle.
+    # Give the ignored diagonal a nonzero sentinel on dense networks.
+    edges = weights[np.triu_indices(len(weights), 1)]
+    if edges.size <= 1 or not edges.any():
+        return 0.0
+    if edges.all():
+        np.fill_diagonal(weights, 1)
+        return graph.complexity(weights)
+    # For sparse networks retain absent edges in the uniform reference.
+    p = edges / edges.sum()
+    positive = p[p > 0]
+    entropy = -(positive @ np.log2(positive)) / np.log2(p.size)
+    divergence = np.linalg.norm(p - 1 / p.size) * np.sqrt(p.size / (p.size - 1))
+    return entropy * divergence
+
+
+def _graph_parameters(params, selected_features, sources):
+    from medusa import graph
+
+    graph_funcs = {
+        "assortativity": graph.assortativity,
+        "betweenness_centrality": graph.betweenness,
+        "clustering_coefficient": graph.clustering_coefficient,
+        "complexity": _graph_complexity,
+        "degree": graph.degree,
+        "density": graph.density,
+        "efficiency": graph.efficiency,
+        "eigen_centrality": graph.eigen_centrality,
+        "modularity": graph.modularity,
+        "participation_coefficient": graph.participation_coefficient,
+        "path_length": graph.path_length,
+        "transitivity": graph.transitivity,
+    }
+    if not sources:
+        raise ValueError("Graph metrics require a connectivity measure.")
+    for source in sources:
+        matrices = np.asarray(params[source], dtype=float)
+        if source == "iac":
+            matrices = matrices.mean(axis=-1)
+        if matrices.ndim == 2:
+            matrices = matrices[None, ...]
+        if matrices.ndim != 3 or matrices.shape[1] != matrices.shape[2] or matrices.shape[1] < 2:
+            raise ValueError(f"{source}: graph metrics require square matrices with at least two channels.")
+        results = {key: [] for key in graph_funcs if key in selected_features}
+        for epoch, matrix in enumerate(matrices):
+            # Weighted, undirected connection magnitudes, without self-loops.
+            weights = (np.abs(matrix) + np.abs(matrix.T)) / 2
+            np.fill_diagonal(weights, 0)
+            if not np.isfinite(weights).all():
+                raise ValueError(f"{source}, epoch {epoch + 1}: non-finite graph weights.")
+            for key, values in results.items():
+                # Several kernel functions invert or otherwise modify W in place.
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    try:
+                        result = graph_funcs[key](weights.copy())
+                    except AttributeError as exc:
+                        # Kernel 2.0 can bind sibling modules to their re-exported functions.
+                        if key == "density" and exc.name == "__degree":
+                            n = len(weights)
+                            result = graph.degree(weights).sum() / (n * (n - 1) / 2)
+                        elif key == "participation_coefficient" and exc.name in ("modularity", "degree"):
+                            _, communities = graph.modularity(weights.copy())
+                            labels = communities.ravel()
+                            strength = weights.sum(axis=1)
+                            fractions = np.array([weights[:, labels == label].sum(axis=1)
+                                                  for label in np.unique(labels)]) / strength
+                            result = np.where(strength > 0, 1 - (fractions ** 2).sum(axis=0), 0)
+                        else:
+                            raise
+                # Density, efficiency, modularity and path length return extra diagnostics.
+                if isinstance(result, tuple):
+                    result = result[0]
+                values.append(float(result) if key in GLOBAL_METRICS else np.asarray(result).reshape(len(weights)))
+        for key, values in results.items():
+            params[f"{key}_{source}"] = np.asarray(values)
+
+
 def compute_parameters(epochs, fs, band, state):
     # Initialize dict that will contain all the computed parameters
     params = {}
@@ -814,8 +895,8 @@ def compute_parameters(epochs, fs, band, state):
 
     ## CONNECTIVITY METRICS
     connectivity_funcs = {
-        'iac': lambda: connectivity.iac(epochs, state['feature_params']['iac']['orthogonalize']),
-        'aec': lambda: connectivity.aec(epochs, state['feature_params']['aec']['orthogonalize']),
+        'iac': lambda: connectivity.iac(epochs, _feature_params(state, 'iac').get('orthogonalize', True)),
+        'aec': lambda: connectivity.aec(epochs, _feature_params(state, 'aec').get('orthogonalize', True)),
         'plv': lambda: connectivity.plv(epochs),
         'pli': lambda: connectivity.pli(epochs),
         'wpli': lambda: connectivity.wpli(epochs),
@@ -828,5 +909,9 @@ def compute_parameters(epochs, fs, band, state):
             # Compute it
             val = func()
             params[f"{name}"] = val
+
+    ## GRAPH METRICS
+    if GRAPH_METRICS.intersection(selected_features):
+        _graph_parameters(params, selected_features, [key for key in connectivity_funcs if key in params])
 
     return params

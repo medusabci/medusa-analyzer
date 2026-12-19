@@ -9,6 +9,7 @@ from .base_plot import (
     PreparedValue,
 )
 from .connectivity_plot import ConnectivityPlot
+from .graph_comparison_plot import GraphComparisonPlot
 from .erp_plot import ERPPlot
 from .epoch_data import (
     EpochDataIndex,
@@ -26,6 +27,7 @@ from .violin_plot import ViolinPlot
 __all__ = [
     "BasePlot",
     "ConnectivityPlot",
+    "GraphComparisonPlot",
     "ERPPlot",
     "EpochDataIndex",
     "LinePlot",
