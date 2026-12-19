@@ -20,6 +20,7 @@ class ViolinPlot(BasePlot):
         self._group_values = {}
 
     def load_data(self, filtered_files: dict[str, list[str]], selected_channels: list[int]) -> None:
+        self.group_order = list(filtered_files)
         self._group_values.clear()
 
         for group_name, file_list in filtered_files.items():
@@ -65,6 +66,7 @@ class ViolinPlot(BasePlot):
             self.prepare_stats_data(current_tab)
 
     def load_prepared_data(self, prepared_data) -> None:
+        self.group_order = [group.name for group in prepared_data.groups]
         self._group_values.clear()
 
         for group in getattr(prepared_data, "groups", []):
@@ -89,13 +91,17 @@ class ViolinPlot(BasePlot):
             print("[WARN] No ViolinPlot data to plot.")
             return
 
-        group_order = list(self._group_values)
+        group_order = self.group_order or list(self._group_values)
         opacity = self.plot_params.get("violin_transparency", 0.32)
         strip = self.plot_params.get("plot_strip", True)
         box = self.plot_params.get("plot_boxplot", True)
         median = self.plot_params.get("plot_median_line", True)
         order = {group: i for i, group in enumerate(colors or group_order)}
         for i, group in enumerate(group_order):
+            if group not in self._group_values:
+                self.ax.text(i, 0.5, "No data", transform=self.ax.get_xaxis_transform(),
+                             ha="center", va="center", color="#666666", fontsize=9)
+                continue
             values = np.asarray(self._group_values[group])
             color = (colors or {}).get(group) or group_color(order.get(group, i))
             edge = tuple(0.68 * np.asarray(mcolors.to_rgb(color)))
@@ -143,7 +149,7 @@ class ViolinPlot(BasePlot):
             if "statistical_results" not in current_tab.statistics:
                 self.tabs_widget.controller.stats_report(current_tab, skip_report=True)
 
-            pairs = list(itertools.combinations(group_order, 2))
+            pairs = list(itertools.combinations(self._group_values, 2))
             pairwise_res = current_tab.statistics["statistical_results"]["pairwise"]
             all_values = np.concatenate(list(self._group_values.values()))
             y_max = all_values.max()

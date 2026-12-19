@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 from medusa_analyzer.graph_metrics import CONNECTIVITY_IDS, GLOBAL_METRICS, GRAPH_METRICS, graph_metric_id
-from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
+from copy import copy, deepcopy
+from threading import Event
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
+from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, GraphComparisonPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
 
 
@@ -29,8 +32,15 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         self._refreshing = False
         self._data_index: PlotDataIndex | None = None
         self._data_index_key = ""
-        self._draw_scheduled = False
-        self._pending_draw_features: list[str] = []
+        self._draw_timer = QTimer(self)
+        self._draw_timer.setSingleShot(True)
+        self._draw_timer.timeout.connect(self._draw_current_feature)
+        self._iac_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plot-iac")
+        self._iac_timer = QTimer(self)
+        self._iac_timer.timeout.connect(self._check_iac)
+        self._iac_job = None
+        self._iac_progress = {}
+        self._iac_ready = set()
 
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -77,8 +87,11 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         selected_features = list(dict.fromkeys(graph_metric_id(f) for f in selected_features))
         self._selected_metrics = selected_features
 
-        self._pending_draw_features.clear()
-        self._draw_scheduled = False
+        self._draw_timer.stop()
+        self._cancel_iac()
+        self._iac_ready.clear()
+        for tab in self.feature_tabs.values():
+            tab["page"].deleteLater()
         self.feature_tabs.clear()
         self.tabs.clear()
         stored_configs = self.state.setdefault("plot_feature_configs", {})
@@ -107,7 +120,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             self.status_label.setProperty("status", "ready")
         self.status_label.style().unpolish(self.status_label)
         self.status_label.style().polish(self.status_label)
-        self._schedule_feature_draws(selected_features)
+        self._schedule_current_feature_draw()
 
     def _build_feature_tab(self, feature_id: str, available_plots: list[dict[str, Any]]) -> QWidget:
         """Construye una tab completa: controles a la izquierda y canvas a la derecha."""
@@ -287,6 +300,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "figure": figure,
             "canvas": canvas,
             "export_status": export_status,
+            "export_button": export_button,
             "last_export": {"width": 8.0, "height": 5.0, "dpi": 300, "path": ""},
         }
 
@@ -537,7 +551,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "visualization": visualization,
         }
 
-        if draw_plot or not plot_id or not selected_band or not selected_channels:
+        if draw_plot or not plot_id or not selected_band:
             self._draw_feature_plot(feature_id, plot_id, str(selected_band or ""), selected_channels, visualization)
             tab["canvas"].draw_idle()
 
@@ -545,37 +559,73 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             self.changed.emit()
 
     def _schedule_current_feature_draw(self) -> None:
+        if not self._refreshing:
+            self._cancel_iac()
+            self._draw_timer.start(0)
+
+    def _draw_current_feature(self):
         feature_id = self._current_feature_id()
-        if feature_id is None:
-            return
-        self._schedule_feature_draws([feature_id], prioritize=True)
+        if feature_id is not None:
+            self._sync_feature_config(feature_id, emit_changed=False)
 
-    def _schedule_feature_draws(self, feature_ids: list[str], prioritize: bool = False) -> None:
-        if self._refreshing or not feature_ids:
-            return
-        existing = set(self._pending_draw_features)
-        new_items = [feature_id for feature_id in feature_ids
-            if feature_id in self.feature_tabs and feature_id not in existing]
-        if not new_items and self._draw_scheduled:
-            return
-        if prioritize:
-            self._pending_draw_features = new_items + self._pending_draw_features
-        else:
-            self._pending_draw_features.extend(new_items)
-        if not self._draw_scheduled:
-            self._draw_scheduled = True
-            QTimer.singleShot(0, self._draw_next_pending_feature)
+    def _cancel_iac(self):
+        self._iac_timer.stop()
+        if self._iac_job:
+            _, event, future = self._iac_job
+            event.set()
+            future.cancel()
+            self._iac_job = None
+            self.feature_tabs["iac"]["export_status"].clear()
 
-    def _draw_next_pending_feature(self) -> None:
-        self._draw_scheduled = False
-        while self._pending_draw_features:
-            feature_id = self._pending_draw_features.pop(0)
-            if feature_id in self.feature_tabs:
-                self._sync_feature_config(feature_id, emit_changed=False, draw_plot=True)
-                break
-        if self._pending_draw_features:
-            self._draw_scheduled = True
-            QTimer.singleShot(0, self._draw_next_pending_feature)
+    def _check_iac(self):
+        if self._iac_job and self._iac_progress:
+            self.feature_tabs["iac"]["export_status"].setText(
+                "Reading {name} ({percent}%)".format(**self._iac_progress))
+        if self._iac_job and self._iac_job[2].done():
+            self._iac_timer.stop()
+            self.feature_tabs["iac"]["export_status"].clear()
+            if self._current_feature_id() == "iac":
+                self._draw_current_feature()
+
+    def _iac_loaded(self, band_id, index):
+        # A first pass reduces only the selected recordings into the shared
+        # matrix cache. Never touch Qt or Matplotlib from the worker.
+        if self._iac_job and self._iac_job[0] != band_id:
+            self._cancel_iac()
+        if band_id in self._iac_ready:
+            return True
+        if self._iac_job and self._iac_job[0] == band_id:
+            future = self._iac_job[2]
+            if not future.done():
+                return False
+            self._iac_job = None
+            self._iac_timer.stop()
+            future.result()
+            self._iac_ready.add(band_id)
+            return True
+        event = Event()
+        worker_index = copy(index)
+        worker_index.cancel_event = event
+        progress = self._iac_progress = {}
+        worker_index.iac_progress = lambda name, percent: progress.update(name=name, percent=percent)
+        state = {key: deepcopy(self.state[key]) for key in (
+            "analysis_mode", "groups", "plot_selected_subjects", "plot_selected_recordings",
+            "data_assignment") if key in self.state}
+        state["channel_names"] = self._channel_names()
+        future = self._iac_pool.submit(_prepare_grouped_plot_data, state, "iac", band_id,
+                                       [], worker_index, matrix=True)
+        self._iac_job = (band_id, event, future)
+        self._iac_timer.start(100)
+        return False
+
+    def hideEvent(self, event):
+        self._draw_timer.stop()
+        self._cancel_iac()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._schedule_current_feature_draw()
 
     def _current_feature_id(self) -> str | None:
         current_widget = self.tabs.currentWidget()
@@ -603,6 +653,11 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 return
 
             data_index = self._data_index_for_state()
+            if feature_id == "iac" and not self._iac_loaded(band_id, data_index):
+                tab["export_button"].setEnabled(False)
+                self._draw_empty_plot(ax, visualization, "Loading IAC in blocks...")
+                return
+            tab["export_button"].setEnabled(True)
             if plot_id == "graph_comparison":
                 plot = GraphComparisonPlot(ax, visualization)
                 series = {self._feature_title(source): plot.prepare_grouped_data(
@@ -659,7 +714,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             figure.clear()
             self._draw_empty_plot(figure.add_subplot(111), visualization, str(error))
         finally:
-            figure.tight_layout()
+            if not figure.get_constrained_layout():
+                figure.tight_layout()
 
     def _draw_empty_plot(self, ax, visualization: dict[str, Any], message: str) -> None:
         title = str(visualization.get("title") or "")
@@ -761,7 +817,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         try:
             figure = deepcopy(tab["figure"])
             figure.set_size_inches(width_spin.value(), height_spin.value(), forward=False)
-            figure.tight_layout()
+            if not figure.get_constrained_layout():
+                figure.tight_layout()
             Path(path_text).parent.mkdir(parents=True, exist_ok=True)
             figure.savefig(path_text, dpi=dpi_spin.value())
             tab["last_export"] = {"width": width_spin.value(), "height": height_spin.value(),
@@ -808,7 +865,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         x_control_data = tab.get("dynamic_controls", {}).get("x_feature")
         if x_control_data is not None and hasattr(x_control_data["control"], "currentText"):
             x_parameter = x_control_data["control"].currentText()
-        else:
+        elif "{x_parameter}" in value:
             for option in self._feature_band_options():
                 x_parameter = option["title"]
                 break

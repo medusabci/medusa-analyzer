@@ -59,6 +59,85 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def test_stream_iac_averages_samples_before_epochs_across_chunks(self):
+        import numpy as np
+        from medusa_analyzer.frontend.widgets.plots.base_plot import _stream_iac_matrix, _connectivity_matrix
+
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "iac.json"
+            samples = np.arange(120., dtype=float).reshape(3, 2, 2, 10)
+            samples[0, 0, 1, :8] = np.nan
+            for values in (samples, samples[0], samples.mean(axis=-1)):
+                path.write_text(json.dumps({"param": values.tolist(), "info": "iac"}))
+                result = _stream_iac_matrix(path, 2, chunk_size=17)
+                np.testing.assert_allclose(result.values, _connectivity_matrix(values, "iac", 2).values)
+
+    def test_iac_reads_only_when_activated_and_caches_reduced_matrix(self):
+        from PySide6.QtTest import QTest
+        path = Path(visualization_module.__file__).parents[1] / "defaults.json"
+        defaults = json.loads(path.read_text(encoding="utf-8"))
+        with TemporaryDirectory() as folder:
+            _write_param(Path(folder), "sub-01", "ses-01", "iac", "alpha",
+                         [[[[0, 0], [1, 2]], [[1, 2], [0, 0]]]])
+            file = next(Path(folder).rglob("*.mpl"))
+            file.rename(file.with_suffix(".json"))
+            state = {
+                "derivatives_path": folder, "analysis_mode": "within",
+                "plot_selected_features": ["degree", "iac"], "plot_selected_subjects": ["sub-01"],
+                "channel_names": ["Fz", "Cz"],
+                "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+                "plot_features_config": {"experiment_id": "eeg", "preprocessing": {
+                    "selected_frequency_bands": [{"id": "alpha", "title": "Alpha"}]}},
+            }
+            widget = PlotFeaturesVisualizationWidget({}, defaults, state)
+            widget.show()
+            QTest.qWait(150)
+            index = widget._data_index
+            self.assertFalse(index._iac_matrices)
+            self.assertIsNone(widget._iac_job)
+            tab = widget.feature_tabs["iac"]
+            widget.tabs.setCurrentWidget(tab["page"])
+            for _ in range(50):
+                QTest.qWait(20)
+                if "alpha" in widget._iac_ready:
+                    break
+            self.assertIn("alpha", widget._iac_ready)
+            self.assertFalse(index._loaded_by_path)
+            matrix = next(iter(index._iac_matrices.values())).values
+            self.assertEqual(matrix.shape, (2, 2))
+            self.assertEqual(matrix[0, 1], 1.5)
+            self.assertTrue(tab["export_button"].isEnabled())
+            self.assertEqual(tab["figure"].axes[0].get_title(), "Rest")
+            widget.close()
+
+    def test_comparison_violins_by_method_and_group(self):
+        import numpy as np
+        from matplotlib.collections import PolyCollection
+        from matplotlib.figure import Figure
+        from medusa_analyzer.frontend.widgets.plots import (
+            GraphComparisonPlot, PreparedGroupData, PreparedObservation, PreparedPlotData)
+
+        def group(name, values):
+            return PreparedGroupData(name, name, None, [
+                PreparedObservation(str(i), np.asarray(v)) for i, v in enumerate(values)])
+
+        ax = Figure().subplots()
+        plot = GraphComparisonPlot(ax, {"show_points": False})
+        plot.load_data({
+            "AEC": PreparedPlotData("degree_aec", "alpha", "within", "subject",
+                                    [group("A", [1, 2, 4]), group("B", [2, 3, 5])]),
+            "PLV": PreparedPlotData("degree_plv", "alpha", "within", "subject",
+                                    [group("A", [3, 3]), group("B", [1, 4, 6])]),
+        })
+        plot.draw()
+        bodies = [c for c in ax.collections if isinstance(c, PolyCollection)]
+        centers = [np.mean(body.get_paths()[0].get_extents().intervalx) for body in bodies]
+        np.testing.assert_allclose(centers, [-0.2, 0.2, 1.2])
+        plot.plot_params["show_violins"] = False
+        plot.draw()
+        self.assertFalse(any(isinstance(c, PolyCollection) for c in ax.collections))
+        self.assertEqual(len(ax.lines), 4)
+
     def test_global_graph_violin_and_scatter(self):
         from medusa_analyzer.graph_metrics import GRAPH_METRICS
         path = Path(visualization_module.__file__).parents[1] / "defaults.json"
@@ -99,6 +178,7 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             source.setCurrentIndex(source.findData("aec"))
             self.assertAlmostEqual(tab["figure"].axes[0].collections[0].get_offsets()[0, 1], 0.2)
             combo.setCurrentIndex(combo.findData("graph_comparison"))
+            self.assertTrue(tab["dynamic_controls"]["show_violins"]["control"].isChecked())
             self.assertTrue(source.isHidden())
             self.assertTrue(tab["source_label"].isHidden())
             ax = tab["figure"].axes[0]
@@ -283,6 +363,7 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             self.app.processEvents()
 
             for feature_id in ("absolute_band_power", "relative_band_power"):
+                widget.tabs.setCurrentWidget(widget.feature_tabs[feature_id]["page"])
                 band_combo = widget.feature_tabs[feature_id]["band_combo"]
                 alpha_index = band_combo.findData("alpha")
                 self.assertGreaterEqual(alpha_index, 0)

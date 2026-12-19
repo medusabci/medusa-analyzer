@@ -41,6 +41,16 @@ def _loaded_state() -> dict:
 
 
 class EEGFeaturesWidgetTests(unittest.TestCase):
+    def test_iac_is_unavailable_even_when_restoring_an_old_selection(self):
+        state = _loaded_state()
+        state.update(selected_features=["iac", "aec", "degree"], graph_sources=["iac", "aec"],
+                     feature_params={"iac": {"orthogonalize": True}})
+        widget = EEGFeaturesWidget({}, _eeg_defaults(), state)
+        self.assertNotIn("iac", widget.checkboxes)
+        self.assertNotIn("iac", state["selected_features"])
+        self.assertNotIn("iac", state["feature_params"])
+        self.assertEqual(state["graph_sources"], ["aec"])
+
     def test_graph_tab_requires_connectivity_and_saves_selection(self):
         from tempfile import TemporaryDirectory
         from medusa_analyzer.frontend.utils import save_pipeline_config

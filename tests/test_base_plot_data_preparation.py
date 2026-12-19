@@ -36,6 +36,45 @@ def _base_state(derivatives: Path, analysis_mode: str) -> dict:
 
 
 class BasePlotDataPreparationTests(unittest.TestCase):
+    def test_middle_group_keeps_its_slot_with_and_without_observations(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            state = _base_state(path, "within")
+            state["plot_selected_subjects"] = ["sub-01", "sub-02"]
+            state["groups"] = {name: {"group_name": name, "files": [_recording_id("ses-" + name)]}
+                               for name in "ABC"}
+            for name in "ACB":
+                for i in [1, 2]:
+                    _write_param(path, f"sub-0{i}", "ses-" + name, "degreeaec", "alpha", [[i, i]])
+                if name == "A":
+                    continue
+                data = BasePlot.prepare_grouped_plot_data(state, "degree_aec", "alpha", [0])
+                violin = ViolinPlot(Figure().subplots())
+                violin.load_prepared_data(data)
+                violin.draw()
+                self.assertEqual([t.get_text() for t in violin.ax.get_xticklabels()], list("ABC"))
+                self.assertEqual([t.get_text() for t in violin.ax.texts], ["No data"] if name == "C" else [])
+                self.assertEqual(len(violin.ax.patches), 2 if name == "C" else 3)
+                scatter = ScatterPlot(Figure().subplots())
+                scatter.load_prepared_data(data, data)
+                scatter.draw()
+                labels = [t.get_text() for t in scatter.ax.get_legend().get_texts()]
+                self.assertEqual(labels, ["A", "B (no paired data)" if name == "C" else "B", "C"])
+
+    def test_connectivity_panel_positions(self):
+        from medusa_analyzer.frontend.widgets.plots import ConnectivityPlot
+        for count, cols in [(3, 3), (4, 2)]:
+            fig = Figure()
+            plot = ConnectivityPlot(fig.subplots(), {}, "connectivity_heatmap")
+            plot.labels = ["Fz", "Cz"]
+            plot.active = np.ones(2, dtype=bool)
+            plot.load_data([(str(i), np.ones((2, 2))) for i in range(count)])
+            plot.draw()
+            for i, ax in enumerate(fig.axes[:count]):
+                spec = ax.get_subplotspec()
+                self.assertEqual((spec.rowspan.start, spec.colspan.start), divmod(i, cols))
+                self.assertEqual(spec.get_gridspec().ncols, cols)
+
     def test_within_subject_observations_are_subjects_after_channel_and_recording_average(self):
         with TemporaryDirectory() as tmp_dir:
             derivatives = Path(tmp_dir) / "derivatives"

@@ -6,6 +6,7 @@ import os
 import re
 from abc import ABC, abstractmethod
 from collections import defaultdict
+from concurrent.futures import CancelledError
 from dataclasses import dataclass, field
 from pathlib import Path
 import warnings
@@ -13,6 +14,7 @@ from typing import Any, Iterable
 
 import numpy as np
 from matplotlib.axes import Axes
+from matplotlib.lines import Line2D
 
 from .recording_ids import normalize_recording_base_id, normalize_recording_id, recording_ignored_prefixes_from_state
 
@@ -89,6 +91,9 @@ class PlotDataIndex:
         self.ignored_recording_prefixes = ignored_recording_prefixes
         self._records_by_key: dict[tuple[str, str, str, str], list[_ParameterRecord]] = {}
         self._loaded_by_path: dict[Path, _LoadedParameter | None] = {}
+        self._iac_matrices: dict[Path, PreparedValue] = {}
+        self.cancel_event = None
+        self.iac_progress = None
         self._band_tokens_by_feature: dict[str, set[str]] = defaultdict(set)
         self._band_ids_by_feature: dict[str, set[str]] = defaultdict(set)
         for record in records:
@@ -132,6 +137,19 @@ class PlotDataIndex:
         for feature_token in feature_tokens:
             key = (feature_token, band_token, subject_key, recording_key)
             for record in self._records_by_key.get(key, []):
+                if matrix and feature_token == "iac" and record.path.suffix.lower() == ".json":
+                    if record.path not in self._iac_matrices:
+                        if record.path.stat().st_size > 8 * 1024**2:
+                            self._iac_matrices[record.path] = _stream_iac_matrix(
+                                record.path, channel_count, self.cancel_event, progress=self.iac_progress)
+                        else:
+                            raw = _load_parameter_file(record.path)
+                            reduced = _connectivity_matrix(raw.values, feature_id, channel_count) if raw else None
+                            if reduced is None:
+                                continue
+                            self._iac_matrices[record.path] = reduced
+                    values.append(self._iac_matrices[record.path])
+                    continue
                 loaded = self._load(record.path)
                 if loaded is None:
                     continue
@@ -177,6 +195,20 @@ class BasePlot(ABC):
         self.plot_params = plot_params or {}
         self.last_limits = {} # save info from the last draw
         self.tabs_widget = tabs_widget
+        self.group_order = []
+
+    def group_legend(self, missing="no data", **kwargs):
+        """Keep empty groups visible without adding artificial observations."""
+        handles, labels = self.ax.get_legend_handles_labels()
+        by_name = dict(zip(labels, handles))
+        ordered = []
+        for name in self.group_order:
+            handle = by_name.pop(name, None)
+            if handle is None:
+                handle = Line2D([], [], linestyle="none", marker="x", color="#777777",
+                                label=f"{name} ({missing})")
+            ordered.append(handle)
+        self.ax.legend(handles=ordered + list(by_name.values()), frameon=False, **kwargs)
 
     @staticmethod
     def data_index_from_state(state: dict[str, Any]) -> PlotDataIndex:
@@ -419,6 +451,11 @@ def _prepare_grouped_plot_data(state: dict[str, Any], feature_id: str, band_id: 
                         observation.freqs))
             prepared_groups.append(prepared_group)
 
+    # Plot types keyed by display name must not overwrite equally named groups.
+    names = [group.name for group in prepared_groups]
+    for i, group in enumerate(prepared_groups, 1):
+        if names.count(group.name) > 1:
+            group.name = f"{group.name} ({i})"
     return PreparedPlotData(feature_id=feature_id, band_id=band_id, analysis_mode=analysis_mode,
         observation_unit=observation_unit, groups=prepared_groups, freqs=freqs)
 
@@ -635,6 +672,56 @@ def _reduce_loaded_parameter(loaded: _LoadedParameter, feature_id: str, selected
     if loaded.freqs is not None:
         return _reduce_psd_value(loaded, feature_id, selected_channels, channel_count)
     return _reduce_scalar_value(loaded.values, feature_id, selected_channels, channel_count)
+
+
+def _stream_iac_matrix(path, channel_count, cancel_event=None, chunk_size=1024**2, progress=None):
+    """Reduce MEDUSA [epoch, channel, channel, sample] JSON without loading the tensor."""
+    if not channel_count:
+        raise ValueError("IAC requires channel metadata.")
+    pairs = channel_count ** 2
+    sums = np.zeros(pairs)
+    counts = np.zeros(pairs, dtype=int)
+    offset = 0
+    size = path.stat().st_size
+    with path.open("rb") as stream:
+        header = stream.read(4096)
+        match = re.search(rb'"param"\s*:\s*((?:\[\s*)+)', header)
+        if not match or match[1].count(b"[") not in (3, 4):
+            raise ValueError(f"Unexpected IAC dimensions in {path.name}")
+        # A single unsegmented recording can omit the epoch dimension.
+        dimensions = match[1].count(b"[")
+        row_size = None
+        stream.seek(match.start(1))
+        tail = b""
+        while chunk := stream.read(chunk_size):
+            if cancel_event is not None and cancel_event.is_set():
+                raise CancelledError()
+            if progress:
+                progress(path.name, int(100 * stream.tell() / size))
+            block = tail + chunk
+            end = block.rfind(b"]") + 1
+            tail = block[end:]
+            if len(tail) > 16 * 1024**2:
+                raise ValueError(f"Oversized or incomplete IAC row in {path.name}")
+            rows = re.findall(rb"\[[^\[\]]*\]", block[:end])
+            if not rows:
+                continue
+            batch = np.asarray(json.loads(b"[" + b",".join(rows) + b"]"), dtype=float)
+            if row_size is None:
+                row_size = batch.shape[1]
+            if not row_size or batch.shape[1] != row_size:
+                raise ValueError(f"Inconsistent IAC samples in {path.name}")
+            sampled = dimensions == 4 or row_size != channel_count
+            means = _nanmean_axis(batch, 1) if sampled else batch.ravel()
+            indices = (offset + np.arange(means.size)) % pairs
+            valid = np.isfinite(means)
+            np.add.at(sums, indices[valid], means[valid])
+            np.add.at(counts, indices[valid], 1)
+            offset += means.size
+    if not offset or offset % pairs or not tail.rstrip().endswith(b"}"):
+        raise ValueError(f"Incomplete IAC data in {path.name}")
+    result = np.divide(sums, counts, out=np.full(pairs, np.nan), where=counts > 0)
+    return PreparedValue(result.reshape(channel_count, channel_count))
 
 
 def _connectivity_matrix(values, feature_id, channel_count):

@@ -63,6 +63,7 @@ class ScatterPlot(BasePlot):
                 self._points[group] = (np.asarray(x_vals), np.asarray(y_vals))
 
     def load_prepared_data(self, prepared_y, prepared_x) -> None:
+        self.group_order = [group.name for group in prepared_y.groups]
         self._points.clear()
         x_groups = {getattr(group, "group_id", ""): group for group in getattr(prepared_x, "groups", [])}
 
@@ -103,7 +104,7 @@ class ScatterPlot(BasePlot):
 
         size = self.plot_params.get("marker_size", 30)
         alpha = self.plot_params.get("alpha", 0.8)
-        order = {group: i for i, group in enumerate(colors or self._points)}
+        order = {group: i for i, group in enumerate(self.group_order or colors or self._points)}
         for i, (group, (x_values, y_values)) in enumerate(self._points.items()):
             index = order.get(group, i)
             color = (colors or {}).get(group) or group_color(index)
@@ -125,10 +126,10 @@ class ScatterPlot(BasePlot):
                              linewidth=1.1, color="#333333", zorder=2)
 
         self.ax.margins(x=0.06, y=0.09)
-        if len(self._points) > 1:
-            self.ax.legend(loc="center left", bbox_to_anchor=(1, 0.5), frameon=False,
+        if len(order) > 1:
+            self.group_legend(missing="no paired data", loc="center left", bbox_to_anchor=(1, 0.5),
                            fontsize=max(6, self.plot_params.get("font_size", 10) - 1),
-                           handlelength=1, handletextpad=0.5, ncol=1 if len(self._points) <= 10 else 2)
+                           handlelength=1, handletextpad=0.5, ncol=1 if len(order) <= 10 else 2)
         self.safe_set_lim("set_xlim", self.plot_params.get("xlim"))
         self.safe_set_lim("set_ylim", self.plot_params.get("ylim"))
         self.style_publication_axes()

@@ -37,37 +37,60 @@ class ConnectivityPlot(BasePlot):
 
     def load_prepared_data(self, data):
         self.load_data([(group.name, _nanmean_axis(
-            np.stack([obs.values for obs in group.observations]), 0))
-            for group in data.groups if group.observations])
+            np.stack([obs.values for obs in group.observations]), 0) if group.observations else None)
+            for group in data.groups])
 
     def load_data(self, groups):
         percent = self.plot_params.get("keep_percent", 100)
-        self.groups = [(name, strongest_links(matrix, self.active, percent))
+        self.groups = [(name, strongest_links(matrix, self.active, percent) if matrix is not None else None)
                        for name, matrix in groups]
 
     def draw(self, colors=None):
         fig = self.ax.figure
         fig.clear()
         count = len(self.groups)
-        cols = ceil(sqrt(count))
-        grid = fig.add_gridspec(ceil(count / cols), cols + 1, width_ratios=[1] * cols + [.045])
+        cols = 3 if count == 3 else ceil(sqrt(count))
+        rows = ceil(count / cols)
+        if count == 1:
+            grid = fig.add_gridspec(1, 2, width_ratios=[1, .045])
+        else:
+            fig.set_layout_engine("compressed", w_pad=0.04, h_pad=0.04, wspace=0.025, hspace=0.03)
+            grid = fig.add_gridspec(rows, cols)
         fig.suptitle(self.plot_params.get("title", ""), fontsize=self.plot_params.get("title_size", 14),
                      fontweight="bold")
-        weights = np.concatenate([m[np.isfinite(m)] for _, m in self.groups])
+        weights = np.concatenate([m[np.isfinite(m)] for _, m in self.groups if m is not None])
         lo, hi = (weights.min(), weights.max()) if weights.size else (0, 1)
         if lo == hi:
             lo, hi = min(0, lo), max(0, hi) or 1
         self.scale = ScalarMappable(Normalize(lo, hi), colormaps[self.plot_params.get("colormap", "viridis")])
         self.font = self.plot_params.get("font_size", 8)
+        if count > 1 and self.view == "connectivity_heatmap":
+            side = min(fig.get_figwidth() / cols, fig.get_figheight() / rows)
+            self.font = min(self.font, max(4, side * 57 / len(self.labels)))
         self.inks = np.where(self.active, "#182535", "#aaaaaa")
         render = {"connectivity_heatmap": self._heatmap, "connectivity_circle": self._circle,
                   "connectivity_scalp": self._scalp}[self.view]
+        axes = []
         for k, (name, matrix) in enumerate(self.groups):
             self.ax = fig.add_subplot(grid[k // cols, k % cols])
-            render(matrix)
-            self.ax.set_title(name, fontsize=11, pad=12)
+            axes.append(self.ax)
+            if matrix is None:
+                self.ax.set_axis_off()
+                self.ax.set_box_aspect(1)
+                self.ax.text(.5, .5, "No data", ha="center", va="center", color="#666666")
+            else:
+                render(matrix)
+                if self.view == "connectivity_heatmap":
+                    if k % cols and self.groups[k - k % cols][1] is not None:
+                        self.ax.tick_params(axis="y", labelleft=False, left=False)
+                    if k + cols < count and self.groups[k + cols][1] is not None:
+                        self.ax.tick_params(axis="x", labelbottom=False, bottom=False)
+            self.ax.set_title(name, fontsize=11, pad=6)
         if weights.size:
-            fig.colorbar(self.scale, cax=fig.add_subplot(grid[:, -1]))
+            if count == 1:
+                fig.colorbar(self.scale, cax=fig.add_subplot(grid[:, -1]))
+            else:
+                fig.colorbar(self.scale, ax=axes, pad=0.02, fraction=0.045)
 
     def _heatmap(self, matrix):
         ax = self.ax

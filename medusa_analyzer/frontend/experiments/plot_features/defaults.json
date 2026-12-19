@@ -249,6 +249,12 @@
               ]
             },
             {
+              "id": "show_violins",
+              "title": "Show violins",
+              "type": "checkbox",
+              "default": true
+            },
+            {
               "id": "show_points",
               "title": "Show observations",
               "type": "checkbox",

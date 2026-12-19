@@ -94,6 +94,7 @@ class PSDPlot(BasePlot):
             self.prepare_stats_data(current_tab)
 
     def load_prepared_data(self, prepared_data) -> None:
+        self.group_order = [group.name for group in prepared_data.groups]
         self._psd_data.clear()
         self._psd_data_stats.clear()
         self._freqs = None
@@ -203,7 +204,7 @@ class PSDPlot(BasePlot):
         self.safe_set_lim("set_xlim", self.plot_params.get("xlim"))
         self.safe_set_lim("set_ylim", self.plot_params.get("ylim"))
         self.apply_grid_and_spines(axis="both")
-        self.ax.legend(frameon=False)
+        self.group_legend()
         self.save_limits()
 
     def prepare_stats_data(self, current_tab) -> None:

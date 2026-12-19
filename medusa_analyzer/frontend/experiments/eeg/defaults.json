@@ -395,21 +395,6 @@
                     "tooltip": "If enabled, signals are orthogonalized before computing amplitude envelope correlation to reduce zero-lag leakage effects."
                   }
                 ]
-              },
-              {
-                "id": "iac",
-                "title": "IAC",
-                "subtitle": "Instantaneous amplitude correlation between pairs of signals.",
-                "checked_by_default": false,
-                "params": [
-                  {
-                    "id": "orthogonalize",
-                    "title": "Orthogonalize",
-                    "type": "checkbox",
-                    "default": true,
-                    "tooltip": "If enabled, signals are orthogonalized before computing instantaneous amplitude correlation to reduce zero-lag leakage effects."
-                  }
-                ]
               }
             ]
           },
