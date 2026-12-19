@@ -114,6 +114,28 @@ class EEGRunPipelineParameterTests(unittest.TestCase):
         self.assertIn("trial", epochs["full_recording"])
         np.testing.assert_allclose(times_epochs[:3], [0.0, 4.0, 8.0])
 
+    def test_full_recording_can_be_used_as_base_and_event(self):
+        signal = np.ones((250, 2), dtype=float)
+        times = np.arange(250) / 250
+        events = pd.DataFrame(columns=["onset", "duration", "trial_type"])
+        state = {
+            "segmentation_strategy": "window-based",
+            "event_groups": [{"base_event": None, "duration_events": ["full_recording"],
+                              "instant_events": []}],
+            "epoch_parameters": {
+                "duration_events": {"duration_epoch_length_ms": 400, "stride_percent": 0},
+                "instant_events": {},
+            },
+            "normalization": {"enabled": False, "mode": "mean_std"},
+        }
+
+        with patch.object(eeg_run_pipeline.segmentation, "segment_signal",
+                          return_value=np.ones((1, 100, 2), dtype=float)):
+            epochs, _ = eeg_run_pipeline.segment_signal(signal, times, 250, events, state)
+
+        self.assertIn("full_recording", epochs)
+        self.assertIn("full_recording", epochs["full_recording"])
+
     def test_compute_parameters_uses_current_band_power_feature_ids(self):
         epochs = np.ones((2, 8, 2), dtype=float)
         state = {

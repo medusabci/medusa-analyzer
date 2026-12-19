@@ -21,7 +21,15 @@ def run_eeg_feature_extraction(state,
     """
 
     # Get the selected files and associated variables
-    selected_recordings = state['selected_recordings']
+    selected_recordings = sorted(
+        state['selected_recordings'],
+        key=lambda recording: (
+            str(recording.get('subject') or '').casefold(),
+            str(recording.get('session') or '').casefold(),
+            str(recording.get('run') or '').casefold(),
+            str(recording.get('relative_path') or recording.get('path') or '').casefold(),
+        ),
+    )
     total_files = len(selected_recordings)
 
     # To store rejection summary and execution logs
@@ -474,18 +482,17 @@ def segment_signal(signal, times, fs, events, state,
 
     epochs = dict()
     for base_evt in state['event_groups']:
-        if base_evt['base_event'] == None:
-            base_evt['base_event'] = 'full_recording'
-        epochs[base_evt['base_event']] = {}
+        base_event = base_evt.get('base_event') or 'full_recording'
+        epochs.setdefault(base_event, {})
 
         # Construcción del evento base
-        if base_evt['base_event'] == 'full_recording':
+        if base_event == 'full_recording':
             # Se crea un evento ficticio que abarca desde la primera muestra hasta el final.
             # Se añade un margen (+ 1.0 seg) para asegurar que searchsorted alcance el último índice.
             total_duration = times[-1] - times[0] + 1.0
             current_base_evt = pd.DataFrame([{'onset': times[0], 'duration': total_duration}])
         else:
-            current_base_evt = events[events['trial_type'] == base_evt['base_event']]
+            current_base_evt = events[events['trial_type'] == base_event]
 
         for row_base in current_base_evt.itertuples(index=False):
             start_idx = np.searchsorted(times, row_base.onset)
@@ -496,7 +503,15 @@ def segment_signal(signal, times, fs, events, state,
             # If segmentation type is 'condition'
             all_events = base_evt['duration_events'] + base_evt['instant_events']
             for evt in all_events:
-                current_evts, evt_name = _resolve_event(events, evt)
+                evt_trial_type = evt.get('trial_type') if isinstance(evt, dict) else evt
+                if evt_trial_type == 'full_recording':
+                    current_evts = pd.DataFrame([{
+                        'onset': times[0],
+                        'duration': times[-1] - times[0] + 1.0,
+                    }])
+                    evt_name = 'full_recording'
+                else:
+                    current_evts, evt_name = _resolve_event(events, evt)
 
                 if state['segmentation_strategy'] == 'window-based':
 
@@ -514,11 +529,11 @@ def segment_signal(signal, times, fs, events, state,
                             signal_evt, (segment_length/1000) * fs, stride, norm=norm)
 
                         if epochs_tmp is not None:
-                            if evt in epochs[base_evt['base_event']]:
-                                epochs[base_evt['base_event']][evt_name] = np.concatenate(
-                                    (epochs[base_evt['base_event']][evt_name], epochs_tmp), axis=0)
+                            if evt_name in epochs[base_event]:
+                                epochs[base_event][evt_name] = np.concatenate(
+                                    (epochs[base_event][evt_name], epochs_tmp), axis=0)
                             else:
-                                epochs[base_evt['base_event']][evt_name] = epochs_tmp
+                                epochs[base_event][evt_name] = epochs_tmp
                             del epochs_tmp
 
                 else:
@@ -532,7 +547,7 @@ def segment_signal(signal, times, fs, events, state,
                         continue
 
                     if epochs_tmp.size != 0:
-                        epochs[base_evt['base_event']][evt_name]= epochs_tmp
+                        epochs[base_event][evt_name] = epochs_tmp
                         del epochs_tmp
                     elif log_callback is not None:
                         msg = f"[{subj_id}] No epochs were found for event combination '{base_evt['base_event']}' and '{evt_name}'. Skipping."
@@ -881,8 +896,8 @@ def compute_parameters(epochs, fs, band, state):
                                                                           state['feature_params']['multiscale_sample_entropy']['max_scale'],
                                                                           state['feature_params']['multiscale_sample_entropy']['m'],
                                                                           state['feature_params']['multiscale_sample_entropy']['r']),
-        'lzc': lambda: nonlinear.lempelziv_complexity(epochs),
-        'multiscale_lzc': lambda: nonlinear.multiscale_lempelziv_complexity(epochs, state['feature_params']['multiscale_lzc']['scales'])
+        'lempel_ziv_complexity': lambda: nonlinear.lempelziv_complexity(epochs),
+        'multiscale_lempel_ziv_complexity': lambda: nonlinear.multiscale_lempelziv_complexity(epochs, state['feature_params']['multiscale_lzc']['scales'])
     }
 
     # For each parameter...

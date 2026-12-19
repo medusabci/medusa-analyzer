@@ -4,3 +4,4 @@ __pycache__/
 !/sample_data/create_bids_recordings.py
 /build/
 /dist/
+*.iml

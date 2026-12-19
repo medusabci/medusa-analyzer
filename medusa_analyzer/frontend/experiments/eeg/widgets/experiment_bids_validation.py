@@ -130,8 +130,8 @@ def load_eeg_bids_dataset(root: str | Path, config: dict[str, Any] | None = None
         event_types = tuple(sorted(duration_events | instant_events)) # Lista con todos los tipos de evento
 
         # Creamos una clave única para agrupar registros con la misma configuración
-        key = (recording["datatype"], task, sampling_frequency, reference, channel_names, channel_types,
-            event_columns, duration_event_types, instant_event_types)
+        n_channels = len(channel_names)
+        key = (recording["datatype"], task, sampling_frequency, reference, n_channels)
         # Dos registros estarán en el mismo grupo si coinciden en datatype, tarea, fs, referencia, nombres
         # canales, tipos de canales, columnas de eventos, eventos de duración y eventos instantáneos.
 
@@ -150,6 +150,18 @@ def load_eeg_bids_dataset(root: str | Path, config: dict[str, Any] | None = None
             "raw_extensions": set(),
             "recordings": [],
         })
+
+        group["event_columns"] = list(dict.fromkeys(
+            group["event_columns"] + list(event_columns)
+        ))
+        group_duration_events = set(group["duration_events"]) | set(duration_event_types)
+        group_instant_events = set(group["instant_events"]) | set(instant_event_types)
+        group["duration_events"] = [
+            "full_recording",
+            *sorted(group_duration_events - {"full_recording"}),
+        ]
+        group["instant_events"] = sorted(group_instant_events)
+        group["event_types"] = sorted(group_duration_events | group_instant_events)
 
         for event_name, responses in event_responses.items():
             for response in responses:
