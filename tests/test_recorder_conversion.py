@@ -37,6 +37,8 @@ class RecorderConversionTests(unittest.TestCase):
         )
         with TemporaryDirectory() as folder:
             _convert_medusa_to_mpl(rec, Path(folder))
+            with self.assertRaises(FileExistsError):
+                _convert_medusa_to_mpl(rec, Path(folder))
             root = Path(folder) / "sub-01"
             for name in streams:
                 mpl = next((root / name).glob("*.mpl"))

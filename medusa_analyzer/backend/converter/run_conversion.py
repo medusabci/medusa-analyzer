@@ -129,6 +129,16 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
     if session is not None:
         subject_output_path = subject_output_path / f"ses-{session}"
 
+    # Detect a repeated recording before appending participant rows or writing streams.
+    for data_type in data.data:
+        directory = subject_output_path / data_type
+        suffixes = [f"{data_type}.json", f"{data_type}.mpl", "channels.tsv", "sensors.tsv",
+                    "events.tsv", "events.json"]
+        for suffix in suffixes:
+            target = directory / f"{base_name}_{suffix}"
+            if target.exists():
+                raise FileExistsError(f"Recording output already exists: {target}")
+
     # Get experiment info
     experiment = keys_to_pascal_case(data.experiment)
     # experiment['TaskInformation'] = experiment
@@ -177,7 +187,7 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
                     # 2. Eliminar la columna original
                     df_tsv = df_tsv.drop(columns=['coordinates'])
 
-                df_tsv.to_csv(full_output_path / f"{base_name}_{key_tsv}.tsv", sep='\t', index=False)
+                df_tsv.to_csv(full_output_path / f"{base_name}_{key_tsv}.tsv", mode="x", sep='\t', index=False)
 
         # Se genera el sidecar del datatype omitiendo el bloque pesado de la señal cruda
         sidecar = {k: v for k, v in data.sidecars[data_type].items()}
@@ -190,7 +200,7 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
             sidecar.update(timing)
 
         sidecar = _json_safe(_remove_nulls(sidecar))  # Eliminación de campos null
-        with open(full_output_path / f"{base_name}_{data_type}.json", 'w', encoding='utf-8') as f:
+        with open(full_output_path / f"{base_name}_{data_type}.json", 'x', encoding='utf-8') as f:
             json.dump(sidecar, f, indent=4)
 
         # 3.5 Exportación de la señal cruda a formato EDF
@@ -206,7 +216,7 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
 
         # Se omite el parámetro 'indent' para evitar que el tamaño del archivo
         # crezca desproporcionadamente debido a la matriz de la señal.
-        with open(full_output_path / f"{base_name}_{data_type}.mpl", 'w', encoding='utf-8') as f:
+        with open(full_output_path / f"{base_name}_{data_type}.mpl", 'x', encoding='utf-8') as f:
             json.dump(signal_export, f)
 
         _write_events_files(data.events, full_output_path, base_name, event_rows)
@@ -215,7 +225,7 @@ def _write_events_files(events, output_path: Path, base_name: str, event_rows=No
     if events and hasattr(events, 'df'):
         df_events = events.df if event_rows is None else event_rows
         # Export to TSV (BIDS uses 'n/a' for missing values)
-        df_events.to_csv(output_path / f"{base_name}_events.tsv", sep='\t', index=False, na_rep='n/a')
+        df_events.to_csv(output_path / f"{base_name}_events.tsv", mode="x", sep='\t', index=False, na_rep='n/a')
 
         # Generate and export JSON sidecar according to BIDS dictionary structure
         events_sidecar = {}
@@ -226,7 +236,7 @@ def _write_events_files(events, output_path: Path, base_name: str, event_rows=No
         for col_name, desc_text in events.descriptions.items():
             events_sidecar[to_pascal_case(col_name)] = desc_text
         events_sidecar = _json_safe(_remove_nulls(events_sidecar))  # Eliminación de campos null
-        with open(output_path / f"{base_name}_events.json", 'w', encoding='utf-8') as f:
+        with open(output_path / f"{base_name}_events.json", 'x', encoding='utf-8') as f:
             json.dump(events_sidecar, f, indent=4)
 
 
@@ -362,14 +372,18 @@ def run_conversion(input_data: List[str], output_path: str, extensions: Tuple[st
     dataset_desc_src = root_path / "dataset_description.json"
     # Se evalúa solo si no existe ya en el destino para evitar sobreescrituras en bucles
     try:
-        if dataset_desc_src.exists():
-            shutil.copy(dataset_desc_src, output_path / "dataset_description.json")
+        description = output_path / "dataset_description.json"
+        if description.exists():
+            log_callback("Keeping existing dataset_description.json", "")
+        elif dataset_desc_src.exists():
+            with dataset_desc_src.open("rb") as source, description.open("xb") as target:
+                shutil.copyfileobj(source, target)
         else:
             default_dataset_desc = {
                 "Name": output_path.name,
                 "BIDSVersion": "MEDUSA-derived BIDS"
             }
-            with open(output_path / "dataset_description.json", 'w', encoding='utf-8') as f:
+            with open(output_path / "dataset_description.json", 'x', encoding='utf-8') as f:
                 json.dump(default_dataset_desc, f, indent=4)
     except Exception as e:
         error_msg = f"Unable to create dataset_description.json. Verify permissions."

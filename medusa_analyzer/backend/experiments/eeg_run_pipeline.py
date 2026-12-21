@@ -1,4 +1,5 @@
 import multiprocessing as mp
+from urllib.parse import quote
 import os
 import sys
 from concurrent.futures import ProcessPoolExecutor
@@ -21,7 +22,7 @@ from typing import Callable
 
 def run_eeg_feature_extraction(state,
                  progress_callback: Callable[[int], None] | None = None,
-                 log_callback: Callable[[str, str], None] | None = None) -> None:
+                 log_callback: Callable[[str, str], None] | None = None) -> dict | None:
     """
     Main pipeline function of the eeg features extraction that executes preprocessing, segmentation, and parameter
     computation for all selected files based on the provided configuration.
@@ -60,9 +61,15 @@ def run_eeg_feature_extraction(state,
     error_found = False
     progress = [0] * total_files
 
+    last_percent = 0
+
     def update(index, value):
-        progress[index] = max(progress[index], value)
-        progress_callback(min(99, sum(progress) // total_files))
+        nonlocal last_percent
+        progress[index] = max(progress[index], min(value, 100))
+        percent = min(99, sum(progress) // total_files)
+        if percent > last_percent:
+            last_percent = percent
+            progress_callback(percent)
 
     if workers > 1:
         results = _parallel_recordings(state, selected_recordings, workers, update, log_callback)
@@ -123,17 +130,15 @@ def run_eeg_feature_extraction(state,
         log_callback(msg, "warning")
         execution_logs.append("[WARNING] " + msg)
 
-    msg = f"MEDUSA EEG FEATURES EXTRACTION successfully finished"
-    log_callback(msg, "")
-    execution_logs.append(msg)
+    if error_found:
+        msg = "Error(s) found during processing, please check logs"
+        log_callback(msg, "warning")
+        errors = [line for line in execution_logs if line.startswith("[ERROR]")]
+        return {"valid": False, "errors": errors or [msg]}
+
+    log_callback("MEDUSA EEG FEATURES EXTRACTION successfully finished", "")
     progress_callback(100)
 
-    if error_found:
-        msg = f"Error(s) found during processing, please check logs"
-        log_callback(msg, "warning")
-        execution_logs.append("[WARNING] " + msg)
-
-    return
 
 def _available_memory():
     if sys.platform == "win32":
@@ -182,7 +187,9 @@ def _worker_recording(state, file, index, count):
     def log(message, role):
         _worker_events.put((index, message, role))
 
-    return _process_recording(state, file, index, count, progress, log)
+    result = _process_recording(state, file, index, count, progress, log)
+    progress(100)
+    return result
 
 
 def _parallel_recordings(state, recordings, workers, update, log):
@@ -278,6 +285,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
         log_callback(msg, "")
         execution_logs.append(msg)
 
+        progress_callback(int(50 * offset_file / total_steps))
         ## First step: Preprocessing
         processed_signal = raw_signal.copy()
         if state['preprocessing']['car'] \
@@ -292,8 +300,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
         )
 
         # Logs
-        progress = int(((idx_file * steps_per_file) + offset_file) / total_steps * 100)
-        progress_callback(progress)
+        progress_callback(int(100 * offset_file / total_steps))
         msg = f"[{subj_id}] File successfully preprocessed."
         log_callback(msg, "")
         execution_logs.append(msg)
@@ -359,10 +366,13 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
             ## Fourth step: Segmentation
             epochs, times_epochs = segment_signal(processed_signal_band, times, fs, events, state['segmentation'], log_callback, execution_logs, subj_id)
 
+            band_start = offset_file + idx_band * steps_per_band
+            progress_callback(int(100 * (band_start + offset_band) / total_steps))
             evt_counter = 0
             for base_evt, epochs_base in epochs.items():
                 for evt, epochs_base_evt in epochs_base.items():
                     # Logs
+                    event_start = band_start + offset_band + evt_counter * steps_per_event
                     evt_counter += 1
                     msg = f"[{subj_id}] Starting segmentation for event combination '{base_evt}' and '{evt}'..."
                     log_callback(msg, "")
@@ -372,6 +382,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                     if state['segmentation']["thresholding"]['enabled']:
                         # If all the epochs are rejected, skip this condition
                         if np.all(idx_reject[base_evt][evt]):
+                            progress_callback(int(100 * (event_start + steps_per_event) / total_steps))
                             # Logs
                             msg = f"[{subj_id}] All epochs corresponding to event combination '{base_evt}' and '{evt}' have been rejected. Skipping."
                             log_callback(msg, "warning")
@@ -397,11 +408,6 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                             np.arange(epochs[base_evt][evt].shape[1]) / current_fs) * 1000
 
                     # Logs
-                    event_start = (
-                        offset_file
-                        + idx_band * steps_per_band + offset_band
-                        + (evt_counter - 1) * steps_per_event
-                    )
                     metric_start = event_start + offset_event_a
                     progress_callback(int(100 * metric_start / total_steps))
                     msg = f"[{subj_id}] Segmentation successfully computed for event combination '{base_evt}' and '{evt}' in band '{band_name}'."
@@ -415,7 +421,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                     save_outputs(
                         build_output_dict(epochs[base_evt][evt], _convert(current_times_epochs), channs,
                             current_fs, time_unit="ms"),
-                        file, band_name, base_evt + evt, 'segmented', state
+                        file, band_name, (base_evt, evt), 'segmented', state
                     )
 
                     if n_cha == 1:
@@ -439,13 +445,15 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                     end = perf_counter()
                     for (name, start), (_, stop) in zip(timings, timings[1:] + [(None, end)]):
                         execution_logs.append(f"[{subj_id}] {band_name}/{evt} {name}: {stop-start:.6f} s")
-                    save_outputs(params, file, band_name, base_evt + evt, 'parameters', state)
+                    save_outputs(params, file, band_name, (base_evt, evt), 'parameters', state)
 
                     # Logs
                     progress_callback(int(100 * (event_start + steps_per_event) / total_steps))
                     msg = f"[{subj_id}] Parameters successfully computed for event combination '{base_evt}' and '{evt}' in band '{band_name}'."
                     log_callback(msg, "")
                     execution_logs.append(msg)
+
+            progress_callback(int(100 * (band_start + steps_per_band) / total_steps))
 
     # Exception handling
     except Exception as e:
@@ -595,10 +603,9 @@ def segment_signal(signal, times, fs, events, state,
                     state['epoch_parameters']['instant_events']['end']]
         baseline = [state['epoch_parameters']['instant_events']['baseline_start'],
                     state['epoch_parameters']['instant_events']['baseline_end']]
-        segment_length = epoch_window[1] - epoch_window[0]
-        n_samples = int(np.round((segment_length / 1000.0) * fs))
-        # medusa_times_epochs = np.linspace(epoch_window[0], epoch_window[1], n_samples) / 1000
-        times_epochs_ms = np.linspace(epoch_window[0], epoch_window[1], n_samples)
+        # MEDUSA rounds the two boundaries separately and excludes the end.
+        first, stop = np.round(np.asarray(epoch_window) * fs / 1000).astype(int)
+        times_epochs_ms = np.arange(first, stop) * 1000 / fs
 
     normalization = _normalization_config(state)
     norm = None
@@ -610,17 +617,18 @@ def segment_signal(signal, times, fs, events, state,
     epochs = dict()
     for base_evt in state['event_groups']:
         base_event = base_evt.get('base_event') or 'full_recording'
-        epochs.setdefault(base_event, {})
 
         # Construcción del evento base
         if base_event == 'full_recording':
+            base_name = base_event
             # Se crea un evento ficticio que abarca desde la primera muestra hasta el final.
             # Se añade un margen (+ 1.0 seg) para asegurar que searchsorted alcance el último índice.
             total_duration = times[-1] - times[0] + 1.0
             current_base_evt = pd.DataFrame([{'onset': times[0], 'duration': total_duration}])
-        else:
-            current_base_evt = events[events['trial_type'] == base_event]
 
+        else:
+            current_base_evt, base_name = _resolve_event(events, base_event)
+        epochs.setdefault(base_name, {})
         for row_base in current_base_evt.itertuples(index=False):
             start_idx = np.searchsorted(times, row_base.onset)
             end_idx = np.searchsorted(times, row_base.onset + row_base.duration)
@@ -656,30 +664,42 @@ def segment_signal(signal, times, fs, events, state,
                             signal_evt, (segment_length/1000) * fs, stride, norm=norm)
 
                         if epochs_tmp is not None:
-                            if evt_name in epochs[base_event]:
-                                epochs[base_event][evt_name] = np.concatenate(
-                                    (epochs[base_event][evt_name], epochs_tmp), axis=0)
+                            if evt_name in epochs[base_name]:
+                                epochs[base_name][evt_name] = np.concatenate(
+                                    (epochs[base_name][evt_name], epochs_tmp), axis=0)
                             else:
-                                epochs[base_event][evt_name] = epochs_tmp
+                                epochs[base_name][evt_name] = epochs_tmp
                             del epochs_tmp
 
                 else:
-                    try:
-                        epochs_tmp = segmentation.segment_signal_around_events(
-                            times_base*1000, signal_base, current_evts.onset*1000, fs,
-                            [epoch_window[0], epoch_window[1]],
-                            baseline,
-                            norm=norm)
-                    except KeyError:
+                    if not len(times_base) or current_evts.empty:
                         continue
-
-                    if epochs_tmp.size != 0:
-                        epochs[base_event][evt_name] = epochs_tmp
-                        del epochs_tmp
-                    elif log_callback is not None:
-                        msg = f"[{subj_id}] No epochs were found for event combination '{base_evt['base_event']}' and '{evt_name}'. Skipping."
+                    onsets = current_evts.onset.to_numpy()
+                    onsets = onsets[(onsets >= row_base.onset) &
+                                    (onsets < row_base.onset + row_base.duration)]
+                    if not len(onsets):
+                        continue
+                    valid = segmentation.check_event_segments_feasibility(
+                        times_base, onsets, fs, epoch_window).valid.copy()
+                    if baseline is not None:
+                        valid &= segmentation.check_event_segments_feasibility(
+                            times_base, onsets, fs, baseline).valid
+                    if not valid.all() and log_callback is not None:
+                        msg = (f"[{subj_id}] Skipped {np.count_nonzero(~valid)} incomplete "
+                               f"epoch(s) for {base_name} / {evt_name} at {row_base.onset} s.")
                         log_callback(msg, "warning")
-                        execution_logs.append("[WARNING] " + msg)
+                        if execution_logs is not None:
+                            execution_logs.append("[WARNING] " + msg)
+                    if valid.any():
+                        block = segmentation.segment_signal_around_events(
+                            times_base, signal_base, onsets[valid], fs, epoch_window,
+                            baseline, norm=norm)
+                        epochs[base_name].setdefault(evt_name, []).append(block)
+
+    if state['segmentation_strategy'] != 'window-based':
+        for conditions in epochs.values():
+            for name, blocks in conditions.items():
+                conditions[name] = np.concatenate(blocks, axis=0)
 
     return epochs, times_epochs_ms
 
@@ -700,6 +720,25 @@ def get_unique_file_path(path: Path) -> Path:
         counter += 1
 
 
+def _segment_label(event):
+    parts = event if isinstance(event, tuple) else (event,)
+    return '+'.join(quote(str(part), safe='').replace('_', '%5F').replace('-', '%2D')
+                    for part in parts if part != 'full_recording') or 'fullrecording'
+
+
+def _write_output(path, data):
+    try:
+        stream = path.open('x', encoding='utf-8')
+    except FileExistsError as exc:
+        raise FileExistsError(f"Output already exists: {path}. Choose a new output folder.") from exc
+    try:
+        with stream:
+            json.dump(data, stream)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
 def save_outputs(data, file, band_name, evt, key, state):
     """
     Guarda los resultados del pipeline en estructura semi-BIDS dentro de /derivatives.
@@ -715,7 +754,7 @@ def save_outputs(data, file, band_name, evt, key, state):
     selected_folder.mkdir(exist_ok=True)
 
     if evt is not None:
-        evt = evt.replace('-', '').replace('_', '').replace('fullrecording','')
+        evt = _segment_label(evt)
 
     # Obtener info del sujeto y sesión desde el nombre del archivo base
     filename = file['relative_path']
@@ -725,8 +764,7 @@ def save_outputs(data, file, band_name, evt, key, state):
         output_path = output_path.with_suffix('.json')
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f)
+        _write_output(output_path, data)
 
         # worker.log.emit(f"✅ Preprocessed saved: {output_path}", "")
 
@@ -737,8 +775,7 @@ def save_outputs(data, file, band_name, evt, key, state):
 
         output_path = output_path.with_stem(f"{output_path.stem}_band-{band_name.replace('-', '')}_segment-{evt}").with_suffix('.json')
 
-        with open(output_path, 'w', encoding='utf-8') as f:
-            json.dump(data, f)
+        _write_output(output_path, data)
 
         # worker.log.emit(f"✅ Segmented saved: {output_path}", "")
 
@@ -763,15 +800,13 @@ def save_outputs(data, file, band_name, evt, key, state):
                                                         f"_band-{bname.replace('-', '')}_segment-{evt}").with_suffix('.json')
 
                     output_dict = {"param": _convert(val), "info": metric_label}
-                    with open(output_path, 'w', encoding='utf-8') as f:
-                        json.dump(output_dict, f)
+                    _write_output(output_path, output_dict)
 
                     # worker.log.emit(f"✅ Parameter saved: {output_path}", "")
 
             else:
                 output_dict = {"param": _convert(v), "info": metric_label}
-                with open(output_path, 'w', encoding='utf-8') as f:
-                    json.dump(output_dict, f)
+                _write_output(output_path, output_dict)
 
             # worker.log.emit(f"✅ Parameter saved: {output_path}", "")
 

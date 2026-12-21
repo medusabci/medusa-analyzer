@@ -124,7 +124,9 @@ class EEGOptimizationTests(unittest.TestCase):
                     pipeline.run_eeg_feature_extraction(state, progress.append,
                         lambda msg, role: errors.append(msg) if role == "error" else None)
                 self.assertFalse(errors, errors)
-                self.assertEqual(progress, sorted(progress))
+                self.assertEqual(progress, sorted(set(progress)))
+                # The second recording must still report intermediate progress.
+                self.assertTrue(any(60 < value < 99 for value in progress), progress)
                 self.assertEqual(progress[-1], 100)
                 files = {f.relative_to(dest): f.read_bytes() for f in dest.rglob("*.json")}
                 # Per recording: two signals, four direct metrics and two graph metrics per source.
