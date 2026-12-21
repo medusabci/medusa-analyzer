@@ -7,7 +7,7 @@ from typing import Any
 
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
-    QPushButton, QScrollArea, QVBoxLayout, QWidget)
+    QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
 from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
 
@@ -242,9 +242,13 @@ class LoadDataWidget(QScrollArea):
 
     def _failed(self, error: str) -> None:
         """Se ejecuta cuando la carga de datos falla."""
-        self.status_label.setText(error.splitlines()[0])
+        message = error.splitlines()[0] or "Unknown error while loading data."
+        self._clear_loaded_state()
+        self.overlay.hide()
+        self.status_label.setText(message)
         self.status_label.setProperty("status", "error")
         self._refresh_status_style()
+        QMessageBox.critical(self.window(), "Error loading data", message)
 
     def _finished_loading(self) -> None:
         """Se ejecuta al final, tanto si hubo exito como error."""
