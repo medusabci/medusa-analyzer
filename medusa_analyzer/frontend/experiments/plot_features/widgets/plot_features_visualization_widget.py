@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
+from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, GraphComparisonPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
 
@@ -32,6 +33,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         self._refreshing = False
         self._data_index: PlotDataIndex | None = None
         self._data_index_key = ""
+        self._indexed_files = None
         self._draw_timer = QTimer(self)
         self._draw_timer.setSingleShot(True)
         self._draw_timer.timeout.connect(self._draw_current_feature)
@@ -332,10 +334,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         source_combo.currentIndexChanged.connect(lambda _index: self._sync_feature_config(feature_id))
         band_combo.currentIndexChanged.connect(lambda _index, feature=feature_id: self._sync_feature_config(feature))
         channel_table.itemSelectionChanged.connect(lambda feature=feature_id: self._sync_feature_config(feature))
-        average_all_button.clicked.connect(lambda _checked=False, table=channel_table, feature=feature_id:
-            (self._select_channels(table, list(range(len(channels)))), self._sync_feature_config(feature)))
-        clear_channels_button.clicked.connect(lambda _checked=False, table=channel_table, feature=feature_id:
-            (table.clearSelection(), self._sync_feature_config(feature)))
+        average_all_button.clicked.connect(lambda: self._select_channels(channel_table, list(range(len(channels)))))
+        clear_channels_button.clicked.connect(channel_table.clearSelection)
         export_button.clicked.connect(lambda _checked=False, feature=feature_id: self._export_feature_figure(feature))
 
         return page
@@ -436,8 +436,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 if isinstance(value, list) and len(value) == 2:
                     min_input.setText("" if value[0] is None else str(value[0]))
                     max_input.setText("" if value[1] is None else str(value[1]))
-                min_input.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
-                max_input.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
+                min_input.textChanged.connect(lambda _text, feature=feature_id: self._edit_plot_text(feature))
+                max_input.textChanged.connect(lambda _text, feature=feature_id: self._edit_plot_text(feature))
                 row_layout.addWidget(min_input)
                 row_layout.addWidget(max_input)
                 control = (min_input, max_input)
@@ -445,7 +445,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             else:
                 control = QLineEdit()
                 control.setText(str(value))
-                control.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
+                control.textChanged.connect(lambda _text, feature=feature_id: self._edit_plot_text(feature))
                 layout.addWidget(control, row, 1)
 
             if previous == current_plot_id and param_id in ("x_label", "y_label"):
@@ -455,6 +455,12 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
         layout.setColumnStretch(1, 1)
         self._sync_feature_config(feature_id)
+
+    def _edit_plot_text(self, feature_id):
+        # Keep the configuration current, but render only after typing pauses.
+        self._sync_feature_config(feature_id, draw_plot=False)
+        if feature_id == self._current_feature_id():
+            self._draw_timer.start(150)
 
     def _sync_feature_config(self, feature_id: str, emit_changed: bool = True, draw_plot: bool = True) -> None:
         """Lee los controles de una tab, guarda el state y actualiza el canvas."""
@@ -552,6 +558,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         }
 
         if draw_plot or not plot_id or not selected_band:
+            if feature_id == self._current_feature_id():
+                self._draw_timer.stop()
             self._draw_feature_plot(feature_id, plot_id, str(selected_band or ""), selected_channels, visualization)
             tab["canvas"].draw_idle()
 
@@ -739,7 +747,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         else:
             ignored_key = ""
         data_index_key = f"{derivatives_path}|{ignored_key}"
-        if self._data_index is None or self._data_index_key != data_index_key:
+        files = self.state.get("feature_files")
+        if self._data_index is None or self._data_index_key != data_index_key or files is not self._indexed_files:
+            self._indexed_files = files
             self._data_index = BasePlot.data_index_from_state(self.state)
             self._data_index_key = data_index_key
         return self._data_index
@@ -754,6 +764,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
     def _export_feature_figure(self, feature_id: str) -> None:
         tab = self.feature_tabs[feature_id]
+        if self._draw_timer.isActive() and feature_id == self._current_feature_id():
+            self._draw_timer.stop()
+            self._draw_current_feature()
         last_export = tab["last_export"]
         dialog = QDialog(self)
         dialog.setWindowTitle("Export plot")
@@ -972,13 +985,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         return str(feature_id) == "relative_band_power"
 
     def _select_channels(self, table: QTableWidget, channel_indices: list[int]) -> None:
-        table.clearSelection()
-        wanted = set(channel_indices)
-        for row in range(table.rowCount()):
-            for column in range(table.columnCount()):
-                item = table.item(row, column)
-                if item is not None and item.data(Qt.ItemDataRole.UserRole) in wanted:
-                    item.setSelected(True)
+        select_channels(table, channel_indices)
 
     @staticmethod
     def _fit_table_height_to_contents(table: QTableWidget) -> None:

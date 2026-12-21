@@ -4,7 +4,7 @@ from datetime import date, datetime
 import json
 import pandas as pd
 import shutil
-import time
+from medusa_analyzer.backend.converter.inspect_source import discover_source_files, inspect_converter_source
 from medusa_analyzer.backend.converter.prune_output import prune_output
 from medusa_analyzer.backend.converter.mne_to_medusa import mne_to_medusa
 from medusa.core.legacy.convert import recorder_recording_to_v2, cvep_recording_to_v2, rcp_recording_to_v2, mi_recording_to_v2, edubiomat_recording_to_v2
@@ -186,7 +186,7 @@ def file_to_bids(input_path: Path, output_path: Path, bids_entities: dict[str, s
     input_path = Path(input_path)
     output_path = Path(output_path)
 
-    if str(input_path).lower().endswith((".h5", ".bson", ".rec.json")):
+    if str(input_path).lower().endswith((".h5", ".bson", ".rec.json", "_rec.json")):
         data = _load_medusa_recording(input_path)
 
         if bids_entities:
@@ -281,7 +281,6 @@ def run_conversion(input_data: List[str], output_path: str, extensions: Tuple[st
     progress_callback(0)
     log_callback(f"MEDUSA file converter started", "")
     log_callback(f"Reading input data...", "")
-    time.sleep(1)
 
     output_path = Path(output_path)
     try:
@@ -291,17 +290,17 @@ def run_conversion(input_data: List[str], output_path: str, extensions: Tuple[st
         log_callback(error_msg, "error")
         raise Exception(error_msg)
 
-    if not len(input_data) == 1 and Path(*input_data).is_dir():
-        root_path = Path(*input_data)
+    if len(input_data) == 1 and Path(input_data[0]).is_dir():
+        root_path = Path(input_data[0])
         # Iterar de forma recursiva buscando solo archivos con las extensiones indicadas
-        files = []
-        for ext in extensions:
-            files.extend(root_path.rglob(f"*{ext}"))
+        candidates = discover_source_files(root_path, extensions)
+        files = inspect_converter_source(candidates, "studio", root_path,
+                                         progress_callback=lambda _: None, log_callback=log_callback)
 
         if not files:
             # 4. Crear un mensaje de error más informativo
             extension_list_str = ", ".join([f"{ext}" for ext in extensions])
-            error_msg = f"No files with the following extensions were found: {extension_list_str}."
+            error_msg = f"No valid recordings found with these extensions: {extension_list_str}."
             log_callback(error_msg, "error")
             raise Exception(error_msg)
     else:
@@ -330,27 +329,25 @@ def run_conversion(input_data: List[str], output_path: str, extensions: Tuple[st
     log_callback(rf"Successfully read input data","")
     log_callback(rf"{len(files)} files detected","")
     log_callback(rf"Starting conversion...","")
-    time.sleep(1)
 
     idx_callback = 90 / len(files)
 
-    valid_files = files.copy()
-    for file in files:
+    valid_files = []
+    for index, file in enumerate(files, 1):
         try:
             file_to_bids(file, output_path)
 
-            progress_callback(int(idx_callback * (files.index(file) + 1) - 0.5 * idx_callback + 5))
+            progress_callback(int(idx_callback * index - 0.5 * idx_callback + 5))
             log_callback(f"[{file.stem}] Successfully converted", "")
-            time.sleep(1)
         except Exception as e:
             error_msg = f"[{file.stem}] Exception {e} during conversion"
             log_callback(error_msg, "error")
-            valid_files.remove(file)
+        else:
+            valid_files.append(file)
 
     progress_callback(95)
     log_callback(rf"Successfully converted {len(valid_files)} files","")
     log_callback(rf"Starting inheritance-based file pruning...","")
-    time.sleep(1)
 
     try:
         prune_output(output_path)

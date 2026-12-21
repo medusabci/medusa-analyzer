@@ -4,20 +4,20 @@ import json
 import os
 import re
 import warnings
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Lock
 from typing import Any, Iterable
 
 import numpy as np
 
+from .array_cache import ArrayCache
 from .recording_ids import normalize_recording_id, recording_ignored_prefixes_from_state
 
 
 _BAND_RE = re.compile(r"_band-([^_]+)")
 _SUBJECT_RE = re.compile(r"(?:^|[\\/])sub-([^_\\/]+)|(?:^|_)sub-([^_\\/]+)")
-_MAX_EPOCH_LOAD_WORKERS = max(4, min(8, os.cpu_count() or 4))
+_MAX_EPOCH_LOAD_WORKERS = min(4, os.cpu_count() or 1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,9 +86,8 @@ class EpochDataIndex:
         self.ignored_recording_prefixes = ignored_recording_prefixes
         self._records_by_key: dict[tuple[str, str, str], list[_EpochRecord]] = {}
         self._band_tokens = {record.band_token for record in records}
-        self._reduced_channels_by_path: dict[tuple[Path, int], _ReducedEpochChannels | None] = {}
-        self._reduced_by_key: dict[tuple[Path, tuple[int, ...], int], PreparedEpochValue | None] = {}
-        self._cache_lock = Lock()
+        self._reduced_channels_by_path = ArrayCache(128 * 1024**2)
+        self._reduced_by_key = ArrayCache(32 * 1024**2)
         for record in records:
             key = (record.band_token, record.subject_id, record.recording_id)
             self._records_by_key.setdefault(key, []).append(record)
@@ -102,7 +101,7 @@ class EpochDataIndex:
 
         discovered_files = state.get("epoch_files")
         if isinstance(discovered_files, list) and discovered_files:
-            candidate_paths = [Path(str(path)) for path in discovered_files]
+            candidate_paths = (Path(path) for path in discovered_files)
         elif segmented_path.is_dir():
             candidate_paths = [path for path in segmented_path.rglob("*") if path.is_file()]
         else:
@@ -141,28 +140,16 @@ class EpochDataIndex:
         return _load_epoch_file(path)
 
     def _reduced(self, path: Path, selected_channels: list[int], channel_count: int) -> PreparedEpochValue | None:
-        key = (path, tuple(selected_channels), channel_count)
-        with self._cache_lock:
-            if key in self._reduced_by_key:
-                return self._reduced_by_key[key]
-
-        channels_key = (path, channel_count)
-        with self._cache_lock:
-            reduced_channels = self._reduced_channels_by_path.get(channels_key)
-
-        if channels_key not in self._reduced_channels_by_path:
+        def load_channels():
             loaded = self._load(path)
-            reduced_channels = (
-                _reduce_loaded_epoch_channels(loaded, channel_count)
-                if loaded is not None
-                else None
-            )
-            with self._cache_lock:
-                reduced_channels = self._reduced_channels_by_path.setdefault(channels_key, reduced_channels)
+            return _reduce_loaded_epoch_channels(loaded, channel_count) if loaded is not None else None
 
-        reduced = _select_reduced_epoch_channels(reduced_channels, selected_channels)
-        with self._cache_lock:
-            return self._reduced_by_key.setdefault(key, reduced)
+        def select_channels():
+            reduced = self._reduced_channels_by_path.get_or_load((path, channel_count), load_channels)
+            return _select_reduced_epoch_channels(reduced, selected_channels)
+
+        key = (path, tuple(selected_channels), channel_count)
+        return self._reduced_by_key.get_or_load(key, select_channels)
 
 
 def prepare_grouped_epoch_data(state: dict[str, Any], band_id: str, selected_channels: list[int],
@@ -256,22 +243,17 @@ def _combo_epoch_value_map(data_index: EpochDataIndex, band_id: str, combination
         }
 
     workers = min(_MAX_EPOCH_LOAD_WORKERS, len(unique_combinations))
-    results: dict[tuple[str, str], PreparedEpochValue | None] = {}
+    def load_combo(combo):
+        values = data_index.values_for(band_id, combo[0], combo[1], selected_channels, channel_count)
+        return _average_epoch_values(values)
+
+    results = {}
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {
-            executor.submit(
-                data_index.values_for,
-                band_id,
-                subject_id,
-                recording_id,
-                selected_channels,
-                channel_count,
-            ): (subject_id, recording_id)
-            for subject_id, recording_id in unique_combinations
-        }
-        for future in as_completed(futures):
-            combo = futures[future]
-            results[combo] = _average_epoch_values(future.result())
+        # Keep the executor queue bounded even for large subject x recording grids.
+        batch_size = workers * 8
+        for start in range(0, len(unique_combinations), batch_size):
+            batch = unique_combinations[start:start + batch_size]
+            results.update(zip(batch, executor.map(load_combo, batch)))
     return results
 
 

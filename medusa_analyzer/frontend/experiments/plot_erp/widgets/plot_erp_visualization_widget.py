@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
 from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
 from medusa_analyzer.frontend.widgets.plots import (
@@ -172,8 +173,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         clear_channels_button = QPushButton("Clear")
         clear_channels_button.setProperty("variant", "ghost")
         average_all_button.clicked.connect(self._select_all_channels)
-        clear_channels_button.clicked.connect(lambda _checked=False: (self.channel_table.clearSelection(),
-            self._sync_plot_config()))
+        clear_channels_button.clicked.connect(lambda: self.channel_table.clearSelection())
         channel_header.addWidget(channel_title)
         channel_header.addStretch()
         channel_header.addWidget(average_all_button)
@@ -741,16 +741,9 @@ class PlotERPVisualizationWidget(QScrollArea):
 
     def _select_all_channels(self) -> None:
         self._select_channels(list(range(len(self._channel_names()))))
-        self._sync_plot_config()
 
     def _select_channels(self, channel_indices: list[int]) -> None:
-        self.channel_table.clearSelection()
-        wanted = set(channel_indices)
-        for row in range(self.channel_table.rowCount()):
-            for column in range(self.channel_table.columnCount()):
-                item = self.channel_table.item(row, column)
-                if item is not None and item.data(Qt.ItemDataRole.UserRole) in wanted:
-                    item.setSelected(True)
+        select_channels(self.channel_table, channel_indices)
 
     @staticmethod
     def _fit_table_height_to_contents(table: QTableWidget) -> None:

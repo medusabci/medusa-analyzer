@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QItemSelection, QItemSelectionModel, Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -131,10 +131,17 @@ class PlotDataAssignmentWidget(QScrollArea):
 
         self.table.blockSignals(True)
         try:
-            for row in range(self.table.rowCount()):
-                item_name = _item_name_for_table_row(self.table, row)
-                if item_name in stored_selection:
-                    self.table.selectRow(row)
+            selection = QItemSelection()
+            model = self.table.model()
+            start = None
+            for row in range(self.table.rowCount() + 1):
+                if row < self.table.rowCount() and _item_name_for_table_row(self.table, row) in stored_selection:
+                    if start is None:
+                        start = row
+                elif start is not None:
+                    selection.select(model.index(start, 0), model.index(row - 1, 0))
+                    start = None
+            self.table.selectionModel().select(selection, QItemSelectionModel.SelectionFlag.ClearAndSelect)
         finally:
             self.table.blockSignals(False)
 
@@ -192,7 +199,7 @@ class PlotDataAssignmentWidget(QScrollArea):
         if isinstance(data_assignment, dict) and data_assignment.get("target") == self.current_target:
             selected_items = data_assignment.get("selected_items")
             if isinstance(selected_items, list):
-                return {str(item) for item in selected_items if str(item) in self.items}
+                return set(self.items).intersection(map(str, selected_items))
         return set()
 
     def on_step_activated(self) -> None:

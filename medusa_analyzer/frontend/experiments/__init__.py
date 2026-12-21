@@ -105,6 +105,13 @@ def _resolve_widget_class(definition: ExperimentDefinition, widget_ref: str) -> 
     return widget_class
 
 
+def preload_experiment(definition: ExperimentDefinition, progress_callback=None, log_callback=None):
+    """Import step modules off the GUI thread. Qt objects are built later."""
+    for step in definition.info["workflow"]:
+        _resolve_widget_class(definition, step["widget"])
+    return definition.route
+
+
 def create_experiment_page(definition: ExperimentDefinition) -> WorkflowShell:
     # Recibe una definición de un experimento, crea los widgets de cada step y los guarda en un widget grande,
     # el WorkflowShell.

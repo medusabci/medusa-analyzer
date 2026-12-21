@@ -16,6 +16,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.lines import Line2D
 
+from .array_cache import ArrayCache
 from .recording_ids import normalize_recording_base_id, normalize_recording_id, recording_ignored_prefixes_from_state
 
 
@@ -90,7 +91,7 @@ class PlotDataIndex:
         self.records = records
         self.ignored_recording_prefixes = ignored_recording_prefixes
         self._records_by_key: dict[tuple[str, str, str, str], list[_ParameterRecord]] = {}
-        self._loaded_by_path: dict[Path, _LoadedParameter | None] = {}
+        self._loaded_by_path = ArrayCache(128 * 1024**2)
         self._iac_matrices: dict[Path, PreparedValue] = {}
         self.cancel_event = None
         self.iac_progress = None
@@ -113,7 +114,7 @@ class PlotDataIndex:
 
         discovered_files = state.get("feature_files")
         if isinstance(discovered_files, list) and discovered_files:
-            candidate_paths = [Path(str(path)) for path in discovered_files]
+            candidate_paths = (Path(path) for path in discovered_files)
         elif search_path.is_dir():
             candidate_paths = [path for path in search_path.rglob("*") if path.is_file()]
         else:
@@ -177,9 +178,7 @@ class PlotDataIndex:
         return _normalize_recording_id(value, self.ignored_recording_prefixes)
 
     def _load(self, path: Path) -> _LoadedParameter | None:
-        if path not in self._loaded_by_path:
-            self._loaded_by_path[path] = _load_parameter_file(path)
-        return self._loaded_by_path[path]
+        return self._loaded_by_path.get_or_load(path, lambda: _load_parameter_file(path))
 
 
 class BasePlot(ABC):

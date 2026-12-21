@@ -1,36 +1,24 @@
-"""Reusable Qt widgets."""
+"""Reusable Qt widgets loaded when first accessed."""
 
-from .features import FeatureItem, FeaturesWidget
-from .filtering import FilterControls, FilterPreviewPlot, FilterResponse
-from .load_data import LoadDataAction, LoadDataWidget, WorkerCall, load_files
-from .plots import BasePlot, ERPPlot, LinePlot, PlotSeries, PSDPlot, ScatterPlot, ViolinPlot
-from .report import ReportWidget
-from .table import EditableTable, TableColumn
-from .tutorial_overlay import TutorialExample, TutorialOverlay, TutorialStep
-from .workflow_shell import WorkflowShell
+from importlib import import_module
 
-__all__ = [
-    "EditableTable",
-    "BasePlot",
-    "ERPPlot",
-    "FeatureItem",
-    "FeaturesWidget",
-    "FilterControls",
-    "FilterPreviewPlot",
-    "FilterResponse",
-    "LinePlot",
-    "LoadDataAction",
-    "LoadDataWidget",
-    "PlotSeries",
-    "PSDPlot",
-    "ReportWidget",
-    "ScatterPlot",
-    "TableColumn",
-    "TutorialExample",
-    "TutorialOverlay",
-    "TutorialStep",
-    "ViolinPlot",
-    "WorkerCall",
-    "WorkflowShell",
-    "load_files",
-]
+_MODULES = {
+    **dict.fromkeys(("FeatureItem", "FeaturesWidget"), "features"),
+    **dict.fromkeys(("FilterControls", "FilterPreviewPlot", "FilterResponse"), "filtering"),
+    **dict.fromkeys(("LoadDataAction", "LoadDataWidget", "WorkerCall", "load_files"), "load_data"),
+    **dict.fromkeys(("BasePlot", "ERPPlot", "LinePlot", "PlotSeries", "PSDPlot", "ScatterPlot", "ViolinPlot"), "plots"),
+    "ReportWidget": "report",
+    **dict.fromkeys(("EditableTable", "TableColumn"), "table"),
+    **dict.fromkeys(("TutorialExample", "TutorialOverlay", "TutorialStep"), "tutorial_overlay"),
+    "WorkflowShell": "workflow_shell",
+}
+
+__all__ = sorted(_MODULES)
+
+
+def __getattr__(name):
+    if name not in _MODULES:
+        raise AttributeError(name)
+    value = getattr(import_module(f".{_MODULES[name]}", __name__), name)
+    globals()[name] = value
+    return value

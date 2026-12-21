@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections import Counter
 from typing import Any
 
 from PySide6.QtCore import Qt, Signal
@@ -236,7 +237,6 @@ class PlotGroupAssignmentWidget(QScrollArea):
                 group_item = QTableWidgetItem("")  # celda del grupo
                 self.table.setItem(row, 0, item)
                 self.table.setItem(row, 1, group_item)
-                self._render_assignment_for_row(row)  # si el elemento ya tenía el grupo asignado, lo dibuja
         finally:
             self.table.blockSignals(False)
         _filter_table_items(self.table, self.search_input.text())
@@ -265,8 +265,8 @@ class PlotGroupAssignmentWidget(QScrollArea):
         menu.exec(self.table.viewport().mapToGlobal(pos))  # muestra el menú en la posición del ratón
 
     def _assign_selected(self, group_id: str | None) -> None:
-        for row in sorted({index.row() for index in
-                           self.table.selectionModel().selectedRows()}):  # recorremos filas seleccionadas
+        rows = [index.row() for index in self.table.selectionModel().selectedRows()]
+        for row in rows:
             # Función para averiguar qué sujeto/archivo corresponde a una fila.
             item = self.table.item(row, 0)
             if item is None:
@@ -277,17 +277,10 @@ class PlotGroupAssignmentWidget(QScrollArea):
                 self.assignment_by_item.pop(item_name, None)  # elimina la asignación
             else:
                 self.assignment_by_item[item_name] = group_id  # guardamos la asignación de cada elemento
-            self._render_assignment_for_row(row)  # actualiza visualmente la fila
-        self._sync()
+        self._sync(changed_rows=rows)
         self.table.clearSelection()
-        self._render_all_assignments()
 
-    def _render_all_assignments(self) -> None:
-        """Repinta todas las filas segun la asignacion guardada en memoria."""
-        for row in range(self.table.rowCount()):
-            self._render_assignment_for_row(row)
-
-    def _render_assignment_for_row(self, row: int) -> None:
+    def _render_assignment_for_row(self, row: int, groups: dict) -> None:
         """Función que dibuja la asignación."""
         # Función para averiguar qué sujeto/archivo corresponde a una fila.
         item = self.table.item(row, 0)
@@ -297,7 +290,6 @@ class PlotGroupAssignmentWidget(QScrollArea):
         item_name = str(value) if value is not None else item.text()  # obtiene el elemento
 
         group_id = self.assignment_by_item.get(item_name)  # mira qué grupo tiene asignado
-        groups = _groups_from_state(self.state)
         group = groups.get(group_id or "")
         group_name = str(group.get("group_name") or "") if group else ""  # nombre del grupo
         background = _group_color_brush(group)
@@ -319,9 +311,9 @@ class PlotGroupAssignmentWidget(QScrollArea):
 
         groups = _groups_from_state(self.state)
         item_name = _target_item_names[self.current_target]
+        counts = Counter(self.assignment_by_item.values())
         for group_id, group in groups.items():
-            assigned_count = sum(1 for assigned_group_id in self.assignment_by_item.values()
-                                 if assigned_group_id == group_id)
+            assigned_count = counts[group_id]
             chip = self._build_group_summary_chip(group, assigned_count, item_name)
             self.summary_layout.addWidget(chip)
         self.summary_layout.addStretch()
@@ -345,7 +337,7 @@ class PlotGroupAssignmentWidget(QScrollArea):
         layout.addWidget(label)
         return chip
 
-    def _sync(self, emit_changed: bool = True) -> None:
+    def _sync(self, emit_changed: bool = True, changed_rows=None) -> None:
         target = self.current_target  # obtiene qué estamos asignando
 
         groups = _groups_from_state(self.state)
@@ -362,7 +354,9 @@ class PlotGroupAssignmentWidget(QScrollArea):
                                           "items_by_group": assignment_by_group,
                                           "group_by_item": group_by_item}
         self._sync_groups_state(target, assignment_by_group)
-        self._render_all_assignments()
+        rows = range(self.table.rowCount()) if changed_rows is None else changed_rows
+        for row in rows:
+            self._render_assignment_for_row(row, groups)
         self._refresh_assignment_summary()
         self.validation_errors = self._validate_assignment()
         self._update_status_label()
@@ -421,8 +415,9 @@ class PlotGroupAssignmentWidget(QScrollArea):
             return {}
 
         groups = _groups_from_state(self.state)
+        available = set(self.items)
         return {str(item): str(group_id) for item, group_id in group_by_item.items()
-                if str(item) in self.items and str(group_id) in groups}
+                if str(item) in available and str(group_id) in groups}
 
     def can_continue(self) -> bool:
         self.validation_errors = self._validate_assignment()

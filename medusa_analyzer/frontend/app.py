@@ -1,14 +1,17 @@
 import sys
+from functools import partial
 import logging
 import os
 from pathlib import Path
 
 from PySide6.QtGui import QFont, QIcon
-from PySide6.QtWidgets import QApplication, QMainWindow, QStackedWidget
-from PySide6.QtCore import Qt # Importar Qt para los modificadores de escalado
+from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
+from PySide6.QtCore import Qt, QTimer, Slot
 
 from medusa_analyzer.frontend.dashboard import DashboardPage, build_dashboard_catalog
-from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
+from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments, preload_experiment
+from medusa_analyzer.frontend.worker import TaskRunner, Worker
+from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.router import Router
 from medusa_analyzer.frontend.splash import SplashScreen
 from medusa_analyzer.frontend.window_theme import apply_windows_title_bar_theme
@@ -78,39 +81,74 @@ class MainWindow(QMainWindow):
         # Creamos un router y le pasamos el stack. El router usará ese stack para registrar páginas y cambiar entre ellas
         self.router = Router(stack)
 
-        self.experiments = [] # aquí se guardan los experimentos que hay definidos
-        self.pages = {} # diccionario para guardas las páginas de cada experimento
-        experiment_definitions = discover_experiments()
-        # Buscamos todos los experimentos disponibles y los recorremos uno a uno
-        for definition in experiment_definitions:
-            logger.info("Loading experiment '%s' from %s", definition.id, definition.root)
-            try:
-                # Creamos el WorkflowShell con los widget del experimento
-                page = create_experiment_page(definition)
-            except Exception as exc:
-                logger.exception("Skipping experiment '%s': %s", definition.id, exc)
-                continue
-            self.experiments.append(definition)
-            self.pages[definition.route] = page # Guardamos todas las páginas de experimentos bajo la key de la ruta
-
+        self.experiments = discover_experiments()
+        self.pages = {}
         categories, items = build_dashboard_catalog(self.experiments)
         # Creamos el dashboard con las categorías y los items detectados
         self.dashboard = DashboardPage(categories, items)
-        # Conectamos una señal del dashboard con el router. Por ejemplo, cuando el dashboard emita
-        # 'route_requested.emit("experiments/eeg")', se ejecutará 'self.router.navigate("experiments/eeg")'.
-        # O sea, al hacer click en un experimento, navega a esa página.
-        self.dashboard.route_requested.connect(self.router.navigate)
+        self.dashboard.route_requested.connect(self._open_experiment)
 
         # Registramos la página dashboard en el router con la ruta "dashboard". Después se podrá hacer
         #'self.router.navigate("dashboard")'
         self.router.register("dashboard", self.dashboard)
 
-        for route, page in self.pages.items():
-            self.router.register(route, page) # Registramos cada página del experimento en el router
-            # Conectamos la señal de dashboard_dequested de cada página del workflow con volver al dashboard
-            page.dashboard_requested.connect(lambda: self.router.navigate("dashboard"))
-        logger.info("Registered routes: %s", sorted(self.router.routes))
-        self.router.navigate("dashboard") # Navegamos al dashboard para empezar ahí
+        for definition in self.experiments:
+            self.router.register_factory(definition.route, partial(self._create_page, definition))
+        self.router.navigate("dashboard")
+        self.loading_overlay = LoadingOverlay(stack)
+        self._runner = TaskRunner()
+        self._opening = None
+        self._loading_delay = QTimer(self)
+        self._loading_delay.setSingleShot(True)
+        self._loading_delay.timeout.connect(self._show_loading)
+
+    @Slot(str)
+    def _open_experiment(self, route):
+        if self._opening is not None:
+            return
+        definition = next((item for item in self.experiments if item.route == route), None)
+        if route in self.router.routes or definition is None:
+            self.router.navigate(route)
+            return
+        self._opening = definition
+        self.dashboard.setEnabled(False)
+        self._loading_delay.start(90)
+        worker = Worker(preload_experiment, definition)
+        worker.signals.result.connect(self._experiment_ready)
+        worker.signals.error.connect(self._experiment_failed)
+        self._runner.start(worker)
+
+    def _show_loading(self):
+        if self._opening is not None:
+            title = self._opening.info.get("title", self._opening.id.upper())
+            self.loading_overlay.start(f"Opening {title}…")
+
+    def _finish_loading(self):
+        self._loading_delay.stop()
+        self.loading_overlay.hide()
+        self.dashboard.setEnabled(True)
+        self._opening = None
+
+    @Slot(object)
+    def _experiment_ready(self, route):
+        self._loading_delay.stop()
+        try:
+            self.router.navigate(route)
+        finally:
+            self._finish_loading()
+
+    @Slot(str)
+    def _experiment_failed(self, error):
+        self._finish_loading()
+        logger.error("Experiment loading failed: %s", error)
+        QMessageBox.critical(self, "Cannot open experiment", error.splitlines()[0])
+
+    def _create_page(self, definition):
+        page = create_experiment_page(definition)
+        page.dashboard_requested.connect(lambda: self.router.navigate("dashboard"))
+        self.pages[definition.route] = page
+        return page
+
     def showEvent(self, event):
         super().showEvent(event)
         apply_windows_title_bar_theme(self)
@@ -142,8 +180,6 @@ def run() -> int:
     splash = SplashScreen()
     splash.set_state(20, "Loading MEDUSA Analyzer...")
 
-    # Ejecutamos toodo el constructor de la MainWidow (crear el stack, router, descubrir experimentos, crear páginas,
-    # registrar rutas y navegar al dashboard.
     splash.set_state(45, "Loading experiments...")
     window = MainWindow()
     splash.set_state(90, "Opening dashboard...")

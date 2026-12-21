@@ -37,6 +37,7 @@ class EEGPreprocessingWidget(QScrollArea):
         self.filter_definitions = [deepcopy(filter_config) for filter_config in self.config.get("filters", [])]
         self.source_minimum_frequency = self._resolve_source_minimum_frequency()
         self.filters: dict[str, FilterControls] = {} # guardar widgets de control de cada filtro
+        self._response_cache = {}
         self.filter_plots: dict[str, FilterPreviewPlot] = {} # guardar plot asociado a cada filtro
 
         # Calculamos los valores por defecto
@@ -215,8 +216,14 @@ class EEGPreprocessingWidget(QScrollArea):
         - fs: frecuencia de muestreo
         - mode: tipo de filtro"""
 
-        response = compute_filter_response(config, fs, mode, minimum_frequency=controls.minimum_frequency,
-                                           maximum_frequency=controls.maximum_frequency)
+        key = (config, fs, mode, controls.minimum_frequency, controls.maximum_frequency)
+        cached = self._response_cache.get(controls)
+        if cached is not None and cached[0] == key:
+            response = cached[1]
+        else:
+            response = compute_filter_response(config, fs, mode, minimum_frequency=controls.minimum_frequency,
+                                               maximum_frequency=controls.maximum_frequency)
+            self._response_cache[controls] = (deepcopy(key), response)
         # Si da error
         if config.get("enabled", True) and response is None:
             # Construimos el mensaje de error/warning

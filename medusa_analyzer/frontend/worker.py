@@ -28,7 +28,16 @@ class Worker(QRunnable):
     @Slot()
     def run(self) -> None:
         try:
-            self.kwargs["progress_callback"] = self.signals.progress.emit # vamos emitiendo progreso
+            last_progress = None
+
+            def report_progress(value):
+                nonlocal last_progress
+                percent = int(value)
+                if percent != last_progress:
+                    self.signals.progress.emit(percent)
+                    last_progress = percent
+
+            self.kwargs["progress_callback"] = report_progress
             self.kwargs["log_callback"] = self.signals.logging.emit # vamos emitiendo logs
             result_from_function = self.function(*self.args, **self.kwargs)
             self.signals.result.emit(result_from_function) # emitimos resultado de la función lanzada en 2º plano

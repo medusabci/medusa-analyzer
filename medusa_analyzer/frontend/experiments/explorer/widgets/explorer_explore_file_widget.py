@@ -1,7 +1,7 @@
 from typing import Optional
-from pathlib import Path
+from medusa_analyzer.frontend.worker import TaskRunner, Worker
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Slot
 from PySide6.QtWidgets import (QWidget, QVBoxLayout, QPushButton, QHBoxLayout,
                                QFileDialog, QMessageBox, QSpacerItem, QSizePolicy)
 
@@ -9,8 +9,9 @@ from medusa.core.data.recording import Recording
 from medusa.widgets import RecordingInspectorWindow
 
 
-# Deberás importar tu función real de carga de datos, por ejemplo:
-# from medusa.io import load_recording_from_file
+def _read_recording(path, progress_callback, log_callback):
+    return Recording.load(path)
+
 
 class ExplorerExploreFileWidget(QWidget):
     def __init__(self, experiment_info: dict, defaults: dict, state: dict):
@@ -24,6 +25,8 @@ class ExplorerExploreFileWidget(QWidget):
         button_layout = QHBoxLayout()
         button_layout.setContentsMargins(0, 0, 0, 0)
         button = QPushButton("Load Recording...")
+        self.runner = TaskRunner()
+        self.load_button = button
         button.setProperty("variant", "secondary")
         button.clicked.connect(self._on_load_button_clicked)
         button_layout.addWidget(button)
@@ -52,14 +55,30 @@ class ExplorerExploreFileWidget(QWidget):
         if not file_path:
             return
 
+        self.load_button.setEnabled(False)
+        self.load_button.setText("Loading recording...")
+        worker = Worker(_read_recording, file_path)
+        worker.signals.result.connect(self._display_recording)
+        worker.signals.error.connect(self._load_error)
+        worker.signals.finished.connect(self._load_finished)
+        self.runner.start(worker)
+
+    @Slot()
+    def _load_finished(self):
+        self.load_button.setText("Load Recording...")
+        self.load_button.setEnabled(True)
+
+    @Slot(str)
+    def _load_error(self, message):
+        detail = message.splitlines()[0] if message else "Unknown error"
+        QMessageBox.critical(self, "Load Error", f"Could not load file:\n{detail}")
+
+    @Slot(object)
+    def _display_recording(self, recording):
         try:
-            rec = Recording.load(file_path)
-
-            # 3. Inicializar el inspector con los datos cargados
-            self.load_recording(rec)
-
-        except Exception as e:
-            QMessageBox.critical(self, "Load Error", f"Could not load file:\n{e}")
+            self.load_recording(recording)
+        except Exception as exc:
+            self._load_error(str(exc) or type(exc).__name__)
 
     def load_recording(self, recording: Recording) -> None:
         """Inicializa y emebe el inspector utilizando el objeto Recording."""

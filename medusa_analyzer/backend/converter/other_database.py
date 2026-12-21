@@ -394,8 +394,8 @@ def _records_for_scan_filter(root: Path, target_extension: str, record_name_suff
         if scanned % 250 == 0:
             _progress(progress_callback, min(65, 10 + scanned // 250))
         if (
-            file.is_file()
-            and file.suffix.lower() == target_extension
+            file.suffix.lower() == target_extension
+            and file.is_file()
             and not any(part.startswith(".") for part in file.relative_to(root).parts)
         ):
             files.append(file)

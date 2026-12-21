@@ -64,30 +64,23 @@ def validate_bids_dataset(root: str | Path, allowed_datatypes: list[str] | None 
         errors.append("Select the BIDS dataset root, not a subject or session folder.")
     if not (root / "dataset_description.json").is_file():
         errors.append("Missing dataset_description.json at BIDS root.")
-    if not any(path.is_dir() and path.name.startswith("sub-") for path in root.iterdir()):
+    entries = list(root.iterdir())
+    subjects = [path for path in entries if path.name.startswith("sub") and path.is_dir()]
+    if not any(path.name.startswith("sub-") for path in subjects):
         errors.append("No sub-* folders found at BIDS root.")
 
-    # Recolección de archivos
-    # Buscamos recursivamente todos los archivos dentro de root y filtramos los json y los tsv. Vamos a descartar los
-    # ficheros que no estén en el root o en carpeta que empiecen por sub
-    all_paths = list(root.rglob("*"))
-    files = []
-
-    for index, path in enumerate(all_paths):
-        if path.is_file() and (
-                path.parent == root or
-                path.relative_to(root).parts[0].startswith("sub")
-        ):
-            files.append(path)
-
+    # Skip derivatives and unrelated trees before traversing the dataset.
+    files = [path for path in entries if path.is_file()]
+    for index, folder in enumerate(subjects, 1):
+        files.extend(path for path in folder.rglob("*") if path.is_file())
         if progress_callback:
-            progress_callback(
-                5 + int((index + 1) / max(len(all_paths), 1) * 10)
-            )
+            progress_callback(5 + index * 10 // len(subjects))
 
     json_files = [path for path in files if path.suffix.lower() == ".json"]
     tsv_files = [path for path in files if path.suffix.lower() == ".tsv"]
 
+    json_index = _index_sidecars(json_files)
+    tsv_index = _index_sidecars(tsv_files)
     # Creamos una lista para guardar los registros raw encontrados
     recordings: list[dict[str, Any]] = []
     if log_callback:
@@ -129,7 +122,7 @@ def validate_bids_dataset(root: str | Path, allowed_datatypes: list[str] | None 
         # Buscamos JSON aplicables a este archivo raw y los ordena. Llama a _applicable_sidecars()
         # para encontrar JSON compatibles con el archivo actual. Luego los ordena usando _sidecar_score().
         # La idea es aplicar primero los más generales y después los más específicos.
-        for sidecar, _ in sorted(_applicable_sidecars(root, path.parent, entities, parsed["suffix"], json_files),
+        for sidecar, _ in sorted(_applicable_sidecars(root, path.parent, entities, parsed["suffix"], json_index),
             key=lambda item: _sidecar_score(root, item[0], item[1])):
             try:
                 data = _read_json(sidecar) # lee JSON y devuelve un dic
@@ -144,7 +137,7 @@ def validate_bids_dataset(root: str | Path, allowed_datatypes: list[str] | None 
         for suffix in SIDE_TABLE_SUFFIXES: # TODO: está parcheado
             # Buscamos archivos compatibles con el sufijo actual. Por ejemplo, si suffix = "channels"
             # buscará archivos tipo "sub-01_task-rest_channels.tsv
-            matches = _applicable_sidecars(root, path.parent, entities, suffix, tsv_files)
+            matches = _applicable_sidecars(root, path.parent, entities, suffix, tsv_index)
             if not matches:
                 continue
             # Elegimos el sidecar TSV más específico. A diferencia del JSON, aquí solo se queda con uno.
@@ -193,22 +186,25 @@ def validate_bids_dataset(root: str | Path, allowed_datatypes: list[str] | None 
         "recordings": recordings}
 
 
-def _applicable_sidecars(root: Path, recording_dir: Path, entities: dict[str, str], suffix: str,
-    candidates: list[Path]) -> list[tuple[Path, dict[str, str]]]:
-    """Busca sidecars que puedan aplicarse a un registro concreto."""
+def _index_sidecars(paths):
+    index = {}
+    for path in paths:
+        parsed = parse_bids_name(path)
+        key = (path.parent, parsed["suffix"])
+        index.setdefault(key, []).append((path, parsed["entities"]))
+    return index
+
+
+def _applicable_sidecars(root, recording_dir, entities, suffix, index):
     matches = []
-    for path in candidates: # Recorremos todos los archivos candidatos
-        parsed = parse_bids_name(path) # Analiza el nombre BIDS del candidato
-        # Comprobamos que el sufijo coincida, y que el sidecar esté en una carpeta padre o igual a
-        # a la carpeta del regsitro
-        if parsed["suffix"] != suffix or not _is_parent(path.parent, recording_dir):
-            continue
-        side_entities = parsed["entities"] # extraemos las entidades del sidecar
-        # Comprobamos que todas las entidades del sidecar coincidan con las del archivo raw
-        if all(entities.get(key) == value for key, value in side_entities.items()):
-            matches.append((path, side_entities)) # añadimos sidecar como coincidencia
-    # Devuelve todos los sidecars aplicables
-    return matches
+    folder = recording_dir
+    while True:
+        for path, required in index.get((folder, suffix), ()):
+            if all(entities.get(key) == value for key, value in required.items()):
+                matches.append((path, required))
+        if folder == root or folder == folder.parent:
+            return matches
+        folder = folder.parent
 
 
 def _sidecar_score(root: Path, path: Path, entities: dict[str, str]) -> tuple[int, int]:
@@ -219,15 +215,6 @@ def _sidecar_score(root: Path, path: Path, entities: dict[str, str]) -> tuple[in
     except ValueError:
         depth = 0
     return depth, len(entities)
-
-
-def _is_parent(parent: Path, child: Path) -> bool:
-    """Comprueba si parent es carpeta padre de child, o si son la misma ruta."""
-    try:
-        child.relative_to(parent)
-    except ValueError:
-        return False
-    return True
 
 
 def _read_json(path: Path) -> dict[str, Any]:

@@ -15,6 +15,7 @@ MEDUSA Analyzer Dependencies:
 """
 
 import logging
+from collections.abc import Callable
 
 from PySide6.QtWidgets import QMessageBox, QStackedWidget, QWidget
 
@@ -34,6 +35,10 @@ class Router:
         """
         self.stack = stack
         self.routes: dict[str, QWidget] = {}
+        self._factories: dict[str, Callable[[], QWidget]] = {}
+
+    def register_factory(self, route: str, factory: Callable[[], QWidget]) -> None:
+        self._factories[route] = factory
 
     def register(self, route: str, page: QWidget) -> None:
         """Registers a view widget under a unique route identifier and mounts it into the stack.
@@ -57,6 +62,14 @@ class Router:
             Identifier of the destination view to display. Displays an error dialog
             and logs a critical message if the route is not registered.
         """
+        if route not in self.routes and route in self._factories:
+            try:
+                self.register(route, self._factories[route]())
+            except Exception as exc:
+                logger.exception("Could not open %s", route)
+                QMessageBox.critical(self.stack, "Cannot open experiment", str(exc))
+                return
+            del self._factories[route]
         page = self.routes.get(route)
         if page is None:
             logger.error("Unknown route '%s'. Available routes: %s", route, sorted(self.routes))
