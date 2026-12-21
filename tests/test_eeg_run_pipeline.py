@@ -21,7 +21,15 @@ class EEGRunPipelineParameterTests(unittest.TestCase):
 
         epochs = np.random.default_rng(42).normal(size=(3, 200, 5))
         state = {"selected_features": ["plv", "iac", *sorted(GRAPH_METRICS)]}
-        params = eeg_run_pipeline.compute_parameters(epochs, 250, {"id": "alpha"}, state)
+        progress = []
+        params = eeg_run_pipeline.compute_parameters(
+            epochs, 250, {"id": "alpha"}, state, metric_callback=lambda *item: progress.append(item)
+        )
+        self.assertEqual([(i, n) for i, n, _ in progress],
+                         [(i + 1, len(params)) for i in range(len(params))])
+        labels = {label for _, _, label in progress}
+        self.assertEqual(len(labels), len(params))
+        self.assertTrue({"Efficiency (PLV)", "Efficiency (IAC)"} <= labels)
         self.assertEqual(len(params), 2 + 2 * len(GRAPH_METRICS))
         for source in ("plv", "iac"):
             for metric in GRAPH_METRICS:
@@ -171,7 +179,11 @@ class EEGRunPipelineParameterTests(unittest.TestCase):
         with patch.object(eeg_run_pipeline.transforms, "power_spectral_density",
             side_effect=fake_power_spectral_density), patch.object(eeg_run_pipeline.spectral, "band_power",
             side_effect=fake_band_power):
-            params = eeg_run_pipeline.compute_parameters(epochs, 100.0, broadband, state)
+            progress = []
+            params = eeg_run_pipeline.compute_parameters(
+                epochs, 100.0, broadband, state, metric_callback=lambda *item: progress.append(item)
+            )
+            self.assertEqual(progress, [(1, 2, "Relative band power"), (2, 2, "Absolute band power")])
 
         self.assertIn("absolute_band_power", params)
         self.assertIn("relative_band_power", params)
@@ -192,10 +204,10 @@ class EEGRunPipelineParameterTests(unittest.TestCase):
             eeg_run_pipeline.save_outputs({"absolute_band_power": np.asarray([[1.0, 2.0]])}, file,
                 "broadband", "rest", "parameters", state)
 
-            absolute_band_power_path = derivatives / "parameters" / file["relative_path"]
+            absolute_band_power_path = (derivatives / "parameters" / file["relative_path"]).with_suffix(".json")
             absolute_band_power_path = absolute_band_power_path.with_stem(
                 "sub-01_ses-01_task-test_run-1_eeg_param-absolutebandpower_band-broadband_segment-rest")
-            psd_path = derivatives / "parameters" / file["relative_path"]
+            psd_path = (derivatives / "parameters" / file["relative_path"]).with_suffix(".json")
             psd_path = psd_path.with_stem("sub-01_ses-01_task-test_run-1_eeg_param-psd_band-broadband_segment-rest")
 
             self.assertTrue(absolute_band_power_path.is_file())
