@@ -1,4 +1,11 @@
+import multiprocessing as mp
+import os
+import sys
+from concurrent.futures import ProcessPoolExecutor
+from queue import Empty
 import numpy as np
+from scipy.sparse.csgraph import shortest_path
+from time import perf_counter
 from scipy.stats import kurtosis, skew
 import csv
 from pathlib import Path
@@ -6,7 +13,7 @@ import json
 
 from medusa.signal import frequency_filtering, spatial_filtering, artifact_removal, segmentation, transforms
 from medusa.signal.metrics import *
-from medusa_analyzer.graph_metrics import GRAPH_METRICS, GLOBAL_METRICS
+from medusa_analyzer.graph_metrics import CONNECTIVITY_IDS, GRAPH_METRICS, GLOBAL_METRICS
 import pandas as pd
 import warnings
 from typing import Callable
@@ -20,6 +27,8 @@ def run_eeg_feature_extraction(state,
     computation for all selected files based on the provided configuration.
     """
 
+    progress_callback = progress_callback or (lambda value: None)
+    log_callback = log_callback or (lambda message, role: None)
     # Get the selected files and associated variables
     selected_recordings = sorted(
         state['selected_recordings'],
@@ -44,232 +53,29 @@ def run_eeg_feature_extraction(state,
     msg = f"{total_files} files will be processed..."
     log_callback(msg, "")
     execution_logs.append(msg)
+    execution_logs.append("Metric timings include shared work in the first metric that needs it.")
 
-    # Store the bands if band segmentation is enabled, otherwise use broadband
-    bands = state['preprocessing']['selected_frequency_bands']
-    # Sorted bands to have broadband in the first position
-    bands = sorted(bands, key=lambda b: 0 if b['id'].lower() == 'broadband' else 1)
-
-    # Calculate total steps
-    total_events = sum(
-        len(group.get("duration_events", [])) + len(group.get("instant_events", []))
-        for group in state["segmentation"]["event_groups"]
-    )
-    offset_event_a = 0.5
-    offset_event_b = 2.5
-    offset_band = 1
-    offset_file = 1
-    steps_per_event = offset_event_a + offset_event_b # Pasos dentro de un evento base
-    steps_per_band = offset_band + (total_events * steps_per_event)  # Offset de banda + lo que ocupan sus condiciones
-    steps_per_file = offset_file + (len(bands) * steps_per_band)  # Offset de archivo + lo que ocupan sus bandas
-    total_steps = total_files * steps_per_file
-
+    workers = _worker_count(state, selected_recordings)
+    log_callback(f"Recording workers: {workers}", "")
     error_found = False
+    progress = [0] * total_files
 
-    # Loop through each selected file
-    for idx_file, file in enumerate(selected_recordings):
-        try:
+    def update(index, value):
+        progress[index] = max(progress[index], value)
+        progress_callback(min(99, sum(progress) // total_files))
 
-            #0 Load data
-            data = build_recording(file['path'], file['datatype'])
-            datatype = file['datatype']
-            subj_id = Path(file['path']).stem
+    if workers > 1:
+        results = _parallel_recordings(state, selected_recordings, workers, update, log_callback)
+    else:
+        results = (_process_recording(state, file, i, total_files,
+                                      lambda value: update(i, value), log_callback)
+                   for i, file in enumerate(selected_recordings))
+    for i, (rows, logs, failed) in enumerate(results):
+        rejection_summary.extend(rows)
+        execution_logs.extend(logs)
+        error_found |= failed
+        update(i, 100)
 
-            # Logs
-            msg = f"Processing file {idx_file + 1}/{total_files}: {subj_id}"
-            log_callback(msg,"")
-            execution_logs.append(msg)
-
-            # Get information from recording
-            raw_signal = data.data[datatype].signal
-            times = data.data[datatype].times
-            fs = data.data[datatype].fs
-            n_cha = data.data[datatype].channel_set.n_channels
-            channs = data.data[datatype].channel_set.labels
-            events = _load_events_for_recording(file['path'])
-
-            response_status, response_level = _event_response_status(events)
-            msg = f"[{subj_id}] {response_status}"
-            log_callback(msg, response_level)
-            execution_logs.append((f"[{response_level.upper()}] " if response_level else "") + msg)
-
-            # Ensure consistent sampling frequency
-            if fs != state['metadata']['sampling_frequency']:
-                error_found = True
-                msg = f"[{subj_id}] Does not have the sampling frequency of the selected pipeline."
-                log_callback(msg, "error")
-                execution_logs.append("[ERROR] " + msg)
-                msg = f"[{subj_id}] Expected {state['metadata']['sampling_frequency']}, but got {fs}."
-                log_callback(msg, "error")
-                execution_logs.append("[ERROR] " + msg)
-                continue
-
-            # Logs
-            msg = f"[{subj_id}] File loaded. Data successfully extracted"
-            log_callback(msg, "")
-            execution_logs.append(msg)
-
-            ## First step: Preprocessing
-            processed_signal = raw_signal.copy()
-            if state['preprocessing']['car'] \
-                    or any(filtro['enabled'] for filtro in state['preprocessing']['filters'].values()):
-                processed_signal = apply_preprocessing(processed_signal, fs, state['preprocessing'])
-
-
-            # Copy the data to avoid modifying the original data object
-            save_outputs(
-                build_output_dict(_convert(processed_signal), _convert(times), channs, fs),
-                file, None, None, 'preprocessed', state
-            )
-
-            # Logs
-            progress = int(((idx_file * steps_per_file) + offset_file) / total_steps * 100)
-            progress_callback(progress)
-            msg = f"[{subj_id}] File successfully preprocessed."
-            log_callback(msg, "")
-            execution_logs.append(msg)
-            msg = f"[{subj_id}] Continuing with file processing..."
-            log_callback(msg, "")
-            execution_logs.append(msg)
-
-            ## Second step: Get indices of the thresholding
-            if state['segmentation']["thresholding"]['enabled']:
-
-
-
-                epochs,_ = segment_signal(processed_signal, times, fs, events, state['segmentation'])
-
-                # Get the thresholding parameters
-                thres_k = state['segmentation']['thresholding']['sigma']
-                thres_samples = state['segmentation']['thresholding']["samples"]
-                thres_channels = state['segmentation']['thresholding']["channels"]
-                idx_reject = dict()
-                for base_evt, epochs_base in epochs.items():
-                    idx_reject[base_evt] = {}
-                    for evt, epochs_base_evt in epochs_base.items():
-                        # Get the indices of rejected epochs
-                        thres_mean = np.nanmean(np.nanmean(epochs_base_evt, axis=1), axis=0)
-                        thres_std = np.nanmean(np.nanstd(epochs_base_evt, axis=1), axis=0)
-                        prc_rejected, _, idx_reject[base_evt][evt] = artifact_removal.reject_noisy_segments(
-                            epochs_base_evt, thres_mean, thres_std,
-                            k=thres_k, n_samp=thres_samples, n_channels=thres_channels)
-
-                        # Store rejection summary
-                        prc_rejected = np.round(prc_rejected, 2)
-                        n_rejected = int((prc_rejected * epochs[base_evt][evt].shape[0]) / 100)
-                        rejection_summary.append({
-                            'subject': subj_id,
-                            'base_event': base_evt,
-                            'event': evt,
-                            'prc_rejected': prc_rejected,
-                            'n_rejected': n_rejected
-                        })
-
-                del epochs, epochs_base, epochs_base_evt  # Free memory
-
-            ## Third step: Band segmentation
-            # For each band...
-            for idx_band, band in enumerate(bands):
-                # Band info
-                band_name = band['id'].lower()
-                low_cut, high_cut = band['low_cut'], band['high_cut']
-
-                # Workaround to allow filtering in the Nyquist frequency
-                if high_cut == fs/2:
-                    high_cut -= 1e-6
-
-                # If the band is not broadband, apply band filtering (the broadband does not require filtering)
-                if band_name != 'broadband':
-                    processed_signal_band = (frequency_filtering.FIRFilter(
-                        state['preprocessing']['filters']['bandpass']['order'], [low_cut, high_cut],
-                        'bandpass', window=state['preprocessing']['filters']['bandpass']['window'])
-                                             .fit_transform(processed_signal.copy(), fs))
-                else:
-                    processed_signal_band = processed_signal.copy()
-
-                ## Fourth step: Segmentation
-                epochs, times_epochs = segment_signal(processed_signal_band, times, fs, events, state['segmentation'], log_callback, execution_logs, subj_id)
-
-                evt_counter = 0
-                for base_evt, epochs_base in epochs.items():
-                    for evt, epochs_base_evt in epochs_base.items():
-                        # Logs
-                        evt_counter += 1
-                        msg = f"[{subj_id}] Starting segmentation for event combination '{base_evt}' and '{evt}'..."
-                        log_callback(msg, "")
-                        execution_logs.append(msg)
-
-                        ## Fifth step: Apply thresholding rejection if enabled
-                        if state['segmentation']["thresholding"]['enabled']:
-                            # If all the epochs are rejected, skip this condition
-                            if np.all(idx_reject[base_evt][evt]):
-                                # Logs
-                                msg = f"[{subj_id}] All epochs corresponding to event combination '{base_evt}' and '{evt}' have been rejected. Skipping."
-                                log_callback(msg, "warning")
-                                execution_logs.append("[WARNING] " + msg)
-                                continue
-
-                            # Remove the rejected epochs from the epochs array
-                            epochs[base_evt][evt] = np.delete(epochs[base_evt][evt], idx_reject[base_evt][evt], axis=0)
-
-                        ## Sixth step: Apply resampling if enabled
-                        current_fs = fs
-                        current_times_epochs = times_epochs.copy()
-                        if epochs[base_evt][evt] is not None and state['segmentation']['resampling']['enabled']:
-                            resample_fs = state['segmentation']['resampling']['target_sampling_frequency']
-                            time_start_ms = float(current_times_epochs[0]) if len(current_times_epochs) else 0.0
-                            window = [time_start_ms, time_start_ms + (epochs[base_evt][evt].shape[1] / fs) * 1000]
-                            epochs[base_evt][evt] = segmentation.resample_segments(
-                                epochs[base_evt][evt], window, resample_fs)
-                            current_fs = resample_fs
-
-                            # Recalcular el vector de tiempos para que coincida con las nuevas dimensiones de las épocas
-                            current_times_epochs = time_start_ms + (
-                                np.arange(epochs[base_evt][evt].shape[1]) / current_fs) * 1000
-
-                        # Logs
-                        # progress = int((idx_file * steps_per_file) + offset_file + (idx_band * steps_per_band) + offset_band + (evt_counter * steps_per_event) + offset_event_a / total_steps * 100)
-                        progress = int((((idx_file * steps_per_file) + offset_file + (
-                                    idx_band * steps_per_band) + offset_band + ((
-                                                                                            evt_counter - 1) * steps_per_event) + offset_event_a) / total_steps) * 100)
-                        progress_callback(progress)
-                        msg = f"[{subj_id}] Segmentation successfully computed for event combination '{base_evt}' and '{evt}' in band '{band_name}'."
-                        log_callback(msg, "")
-                        execution_logs.append(msg)
-                        msg = f"[{subj_id}] Starting parameter computation..."
-                        log_callback(msg, "")
-                        execution_logs.append(msg)
-
-                        # Save the segmented signals (if required), separately for each event
-                        save_outputs(
-                            build_output_dict(_convert(epochs[base_evt][evt]), _convert(current_times_epochs), channs,
-                                current_fs, time_unit="ms"),
-                            file, band_name, base_evt + evt, 'segmented', state
-                        )
-
-                        if n_cha == 1:
-                            epochs[base_evt][evt] = epochs[base_evt][evt][:, :, None]
-
-                        ## Seventh step: Parameter computation
-                        params = compute_parameters(epochs[base_evt][evt], current_fs, band, state)
-                        save_outputs(params, file, band_name, base_evt + evt, 'parameters', state)
-
-                        # Logs
-                        # progress = int((idx_file * steps_per_file) + offset_file + (idx_band * steps_per_band) + offset_band + (evt_counter * steps_per_event) + offset_event_a + offset_event_b / total_steps * 100)
-                        progress = int((((idx_file * steps_per_file) + offset_file + (
-                                    idx_band * steps_per_band) + offset_band + (
-                                                     evt_counter * steps_per_event)) / total_steps) * 100)
-                        progress_callback(progress)
-                        msg = f"[{subj_id}] Parameters successfully computed for event combination '{base_evt}' and '{evt}' in band '{band_name}'."
-                        log_callback(msg, "")
-                        execution_logs.append(msg)
-
-        # Exception handling
-        except Exception as e:
-            error_found = True
-            msg = f"[{subj_id}] Error found during processing: {e}."
-            log_callback(msg, "error")
-            execution_logs.append("[ERROR] " + msg)
     # Save logs and summary
     try:
         msg = f"Saving logs..."
@@ -328,6 +134,327 @@ def run_eeg_feature_extraction(state,
         execution_logs.append("[WARNING] " + msg)
 
     return
+
+def _available_memory():
+    if sys.platform == "win32":
+        import ctypes
+        # MEMORYSTATUSEX starts with two DWORDs followed by seven DWORDLONGs.
+        status = (ctypes.c_uint64 * 8)()
+        status[0] = ctypes.sizeof(status)
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return status[2]
+    else:
+        try:
+            return os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+        except (ValueError, OSError, AttributeError):
+            pass
+    return 0
+
+
+def _worker_count(state, recordings):
+    limit = int(state.get("max_workers", os.getenv("MEDUSA_EEG_WORKERS", "2")))
+    if limit <= 1 or len(recordings) < 2 or getattr(sys, "frozen", False):
+        return 1
+    # Never allow simultaneous writes to the same output recording.
+    targets = {Path(r["relative_path"]).with_suffix(".json").resolve() for r in recordings}
+    if len(targets) != len(recordings):
+        return 1
+    try:
+        largest = max(Path(r["path"]).stat().st_size for r in recordings)
+    except OSError:
+        return 1
+    # Reserve headroom for the GUI and native arrays. This is an estimate,
+    # especially for orthogonalized connectivity and long recordings.
+    budget = max(2 << 30, largest * 12)
+    return max(1, min(limit, len(recordings), os.cpu_count() or 1,
+                      (_available_memory() - (1 << 30)) // budget))
+
+
+def _init_worker(events):
+    global _worker_events
+    _worker_events = events
+
+
+def _worker_recording(state, file, index, count):
+    def progress(value):
+        _worker_events.put((index, value, None))
+
+    def log(message, role):
+        _worker_events.put((index, message, role))
+
+    return _process_recording(state, file, index, count, progress, log)
+
+
+def _parallel_recordings(state, recordings, workers, update, log):
+    # Only small notifications cross the queue. Qt callbacks and the combined
+    # log/rejection reports stay in the parent process.
+    ctx = mp.get_context("spawn")
+    events = ctx.Queue()
+    config = {k: state[k] for k in ("metadata", "preprocessing", "segmentation",
+              "output_derivatives_path", "selected_features", "feature_params") if k in state}
+    try:
+        with ProcessPoolExecutor(workers, mp_context=ctx, initializer=_init_worker,
+                                 initargs=(events,)) as pool:
+            jobs = [pool.submit(_worker_recording, config, file, i, len(recordings))
+                    for i, file in enumerate(recordings)]
+            while True:
+                try:
+                    index, value, role = events.get(timeout=0.1)
+                except Empty:
+                    if all(job.done() for job in jobs):
+                        break
+                    continue
+                if role is None:
+                    update(index, value)
+                else:
+                    log(value, role)
+            for job in jobs:
+                yield job.result()
+    finally:
+        events.close()
+
+
+def _process_recording(state, file, idx_file, total_files, progress_callback, log_callback):
+    # Store the bands if band segmentation is enabled, otherwise use broadband
+    bands = state['preprocessing']['selected_frequency_bands']
+    # Sorted bands to have broadband in the first position
+    bands = sorted(bands, key=lambda b: 0 if b['id'].lower() == 'broadband' else 1)
+
+    # Calculate total steps
+    total_events = sum(
+        len(group.get("duration_events", [])) + len(group.get("instant_events", []))
+        for group in state["segmentation"]["event_groups"]
+    )
+    offset_event_a = 0.5
+    offset_event_b = 2.5
+    offset_band = 1
+    offset_file = 1
+    steps_per_event = offset_event_a + offset_event_b # Pasos dentro de un evento base
+    steps_per_band = offset_band + (total_events * steps_per_event)  # Offset de banda + lo que ocupan sus condiciones
+    steps_per_file = offset_file + (len(bands) * steps_per_band)  # Offset de archivo + lo que ocupan sus bandas
+    total_steps = steps_per_file
+
+    error_found = False
+
+    rejection_summary, execution_logs = [], []
+    subj_id = Path(file['path']).stem
+    try:
+
+        #0 Load data
+        data = build_recording(file['path'], file['datatype'])
+        datatype = file['datatype']
+
+        # Logs
+        msg = f"Processing file {idx_file + 1}/{total_files}: {subj_id}"
+        log_callback(msg,"")
+        execution_logs.append(msg)
+
+        # Get information from recording
+        raw_signal = data.data[datatype].signal
+        times = data.data[datatype].times
+        fs = data.data[datatype].fs
+        n_cha = data.data[datatype].channel_set.n_channels
+        channs = data.data[datatype].channel_set.labels
+        events = _load_events_for_recording(file['path'])
+
+        response_status, response_level = _event_response_status(events)
+        msg = f"[{subj_id}] {response_status}"
+        log_callback(msg, response_level)
+        execution_logs.append((f"[{response_level.upper()}] " if response_level else "") + msg)
+
+        # Ensure consistent sampling frequency
+        if fs != state['metadata']['sampling_frequency']:
+            error_found = True
+            msg = f"[{subj_id}] Does not have the sampling frequency of the selected pipeline."
+            log_callback(msg, "error")
+            execution_logs.append("[ERROR] " + msg)
+            msg = f"[{subj_id}] Expected {state['metadata']['sampling_frequency']}, but got {fs}."
+            log_callback(msg, "error")
+            execution_logs.append("[ERROR] " + msg)
+            return rejection_summary, execution_logs, True
+
+        # Logs
+        msg = f"[{subj_id}] File loaded. Data successfully extracted"
+        log_callback(msg, "")
+        execution_logs.append(msg)
+
+        ## First step: Preprocessing
+        processed_signal = raw_signal.copy()
+        if state['preprocessing']['car'] \
+                or any(filtro['enabled'] for filtro in state['preprocessing']['filters'].values()):
+            processed_signal = apply_preprocessing(processed_signal, fs, state['preprocessing'])
+
+
+        # Convert once when building the output payload.
+        save_outputs(
+            build_output_dict(processed_signal, _convert(times), channs, fs),
+            file, None, None, 'preprocessed', state
+        )
+
+        # Logs
+        progress = int(((idx_file * steps_per_file) + offset_file) / total_steps * 100)
+        progress_callback(progress)
+        msg = f"[{subj_id}] File successfully preprocessed."
+        log_callback(msg, "")
+        execution_logs.append(msg)
+        msg = f"[{subj_id}] Continuing with file processing..."
+        log_callback(msg, "")
+        execution_logs.append(msg)
+
+        ## Second step: Get indices of the thresholding
+        if state['segmentation']["thresholding"]['enabled']:
+
+
+
+            epochs,_ = segment_signal(processed_signal, times, fs, events, state['segmentation'])
+
+            # Get the thresholding parameters
+            thres_k = state['segmentation']['thresholding']['sigma']
+            thres_samples = state['segmentation']['thresholding']["samples"]
+            thres_channels = state['segmentation']['thresholding']["channels"]
+            idx_reject = dict()
+            for base_evt, epochs_base in epochs.items():
+                idx_reject[base_evt] = {}
+                for evt, epochs_base_evt in epochs_base.items():
+                    # Get the indices of rejected epochs
+                    thres_mean = np.nanmean(np.nanmean(epochs_base_evt, axis=1), axis=0)
+                    thres_std = np.nanmean(np.nanstd(epochs_base_evt, axis=1), axis=0)
+                    prc_rejected, _, idx_reject[base_evt][evt] = artifact_removal.reject_noisy_segments(
+                        epochs_base_evt, thres_mean, thres_std,
+                        k=thres_k, n_samp=thres_samples, n_channels=thres_channels)
+
+                    # Store rejection summary
+                    prc_rejected = np.round(prc_rejected, 2)
+                    n_rejected = int((prc_rejected * epochs[base_evt][evt].shape[0]) / 100)
+                    rejection_summary.append({
+                        'subject': subj_id,
+                        'base_event': base_evt,
+                        'event': evt,
+                        'prc_rejected': prc_rejected,
+                        'n_rejected': n_rejected
+                    })
+
+            del epochs, epochs_base, epochs_base_evt  # Free memory
+
+        ## Third step: Band segmentation
+        # For each band...
+        for idx_band, band in enumerate(bands):
+            # Band info
+            band_name = band['id'].lower()
+            low_cut, high_cut = band['low_cut'], band['high_cut']
+
+            # Workaround to allow filtering in the Nyquist frequency
+            if high_cut == fs/2:
+                high_cut -= 1e-6
+
+            # If the band is not broadband, apply band filtering (the broadband does not require filtering)
+            if band_name != 'broadband':
+                processed_signal_band = (frequency_filtering.FIRFilter(
+                    state['preprocessing']['filters']['bandpass']['order'], [low_cut, high_cut],
+                    'bandpass', window=state['preprocessing']['filters']['bandpass']['window'])
+                                         .fit_transform(processed_signal.copy(), fs))
+            else:
+                processed_signal_band = processed_signal.copy()
+
+            ## Fourth step: Segmentation
+            epochs, times_epochs = segment_signal(processed_signal_band, times, fs, events, state['segmentation'], log_callback, execution_logs, subj_id)
+
+            evt_counter = 0
+            for base_evt, epochs_base in epochs.items():
+                for evt, epochs_base_evt in epochs_base.items():
+                    # Logs
+                    evt_counter += 1
+                    msg = f"[{subj_id}] Starting segmentation for event combination '{base_evt}' and '{evt}'..."
+                    log_callback(msg, "")
+                    execution_logs.append(msg)
+
+                    ## Fifth step: Apply thresholding rejection if enabled
+                    if state['segmentation']["thresholding"]['enabled']:
+                        # If all the epochs are rejected, skip this condition
+                        if np.all(idx_reject[base_evt][evt]):
+                            # Logs
+                            msg = f"[{subj_id}] All epochs corresponding to event combination '{base_evt}' and '{evt}' have been rejected. Skipping."
+                            log_callback(msg, "warning")
+                            execution_logs.append("[WARNING] " + msg)
+                            continue
+
+                        # Remove the rejected epochs from the epochs array
+                        epochs[base_evt][evt] = np.delete(epochs[base_evt][evt], idx_reject[base_evt][evt], axis=0)
+
+                    ## Sixth step: Apply resampling if enabled
+                    current_fs = fs
+                    current_times_epochs = times_epochs.copy()
+                    if epochs[base_evt][evt] is not None and state['segmentation']['resampling']['enabled']:
+                        resample_fs = state['segmentation']['resampling']['target_sampling_frequency']
+                        time_start_ms = float(current_times_epochs[0]) if len(current_times_epochs) else 0.0
+                        window = [time_start_ms, time_start_ms + (epochs[base_evt][evt].shape[1] / fs) * 1000]
+                        epochs[base_evt][evt] = segmentation.resample_segments(
+                            epochs[base_evt][evt], window, resample_fs)
+                        current_fs = resample_fs
+
+                        # Recalcular el vector de tiempos para que coincida con las nuevas dimensiones de las épocas
+                        current_times_epochs = time_start_ms + (
+                            np.arange(epochs[base_evt][evt].shape[1]) / current_fs) * 1000
+
+                    # Logs
+                    event_start = (
+                        offset_file
+                        + idx_band * steps_per_band + offset_band
+                        + (evt_counter - 1) * steps_per_event
+                    )
+                    metric_start = event_start + offset_event_a
+                    progress_callback(int(100 * metric_start / total_steps))
+                    msg = f"[{subj_id}] Segmentation successfully computed for event combination '{base_evt}' and '{evt}' in band '{band_name}'."
+                    log_callback(msg, "")
+                    execution_logs.append(msg)
+                    msg = f"[{subj_id}] Starting parameter computation..."
+                    log_callback(msg, "")
+                    execution_logs.append(msg)
+
+                    # Save the segmented signals (if required), separately for each event
+                    save_outputs(
+                        build_output_dict(epochs[base_evt][evt], _convert(current_times_epochs), channs,
+                            current_fs, time_unit="ms"),
+                        file, band_name, base_evt + evt, 'segmented', state
+                    )
+
+                    if n_cha == 1:
+                        epochs[base_evt][evt] = epochs[base_evt][evt][:, :, None]
+
+                    ## Seventh step: Parameter computation
+                    timings = []
+                    def report_metric(index, total, name):
+                        timings.append((name, perf_counter()))
+                        step = metric_start + offset_event_b * (index - 1) / total
+                        progress_callback(int(100 * step / total_steps))
+                        log_callback(
+                            f"[{subj_id}] {band_name} / {evt} | Metric {index}/{total} - {name}",
+                            "metric",
+                        )
+
+                    params = compute_parameters(
+                        epochs[base_evt][evt], current_fs, band, state,
+                        metric_callback=report_metric,
+                    )
+                    end = perf_counter()
+                    for (name, start), (_, stop) in zip(timings, timings[1:] + [(None, end)]):
+                        execution_logs.append(f"[{subj_id}] {band_name}/{evt} {name}: {stop-start:.6f} s")
+                    save_outputs(params, file, band_name, base_evt + evt, 'parameters', state)
+
+                    # Logs
+                    progress_callback(int(100 * (event_start + steps_per_event) / total_steps))
+                    msg = f"[{subj_id}] Parameters successfully computed for event combination '{base_evt}' and '{evt}' in band '{band_name}'."
+                    log_callback(msg, "")
+                    execution_logs.append(msg)
+
+    # Exception handling
+    except Exception as e:
+        error_found = True
+        msg = f"[{subj_id}] Error found during processing: {e}."
+        log_callback(msg, "error")
+        execution_logs.append("[ERROR] " + msg)
+    return rejection_summary, execution_logs, error_found
+
 
 #################### HELPER FUNCTIONS
 
@@ -620,26 +747,8 @@ def save_outputs(data, file, band_name, evt, key, state):
         output_path_base = selected_folder / "parameters" / filename
         output_path_base.parent.mkdir(parents=True, exist_ok=True)
 
-        params_dict = dict(data)
-
-        # 1) Store PSDs only in broadband
-        if band_name.lower() == 'broadband' and 'psd' in params_dict:
-            output_path = output_path_base.with_stem(f"{output_path_base.stem}_param-psd"
-                                                f"_band-{band_name.replace('-', '')}_segment-{evt}").with_suffix('.json')
-
-            save_struct = {
-                'psd': np.asarray(params_dict['psd']['values']),
-                'freqs': np.asarray(params_dict['psd']['freqs'])
-            }
-
-            output_dict = {'psd': _convert(save_struct)}
-            with open(output_path, 'w', encoding='utf-8') as f:
-                json.dump(output_dict, f)
-
-            # worker.log.emit(f"✅ Parameter saved: {outpath}", "")
-
-        # 2) Other parameters
-        for k, v in list(params_dict.items()):
+        # Keep the final on-disk schema used by Plot Features for every band.
+        for k, v in data.items():
             metric_label = k.replace('_', '-')
 
             output_path = output_path_base.with_stem(f"{output_path_base.stem}_param-{metric_label.replace('-', '')}"
@@ -658,11 +767,6 @@ def save_outputs(data, file, band_name, evt, key, state):
                         json.dump(output_dict, f)
 
                     # worker.log.emit(f"✅ Parameter saved: {output_path}", "")
-
-            elif isinstance(v, dict):
-                output_dict = {"param": _convert(v), "info": metric_label}
-                with open(output_path, 'w', encoding='utf-8') as f:
-                    json.dump(output_dict, f)
 
             else:
                 output_dict = {"param": _convert(v), "info": metric_label}
@@ -701,6 +805,19 @@ def _feature_params(state, feature_id):
     return feature_params if isinstance(feature_params, dict) else {}
 
 
+def _lz_scales(state):
+    settings = _feature_params(state, "multiscale_lempel_ziv_complexity")
+    scales = settings.get("scales", _feature_params(state, "multiscale_lzc").get("scales"))
+    if isinstance(scales, str):
+        scales = json.loads(scales)
+    # The kernel uses the first two windows to derive the common crop.
+    if (not isinstance(scales, (list, tuple)) or len(scales) < 2
+            or any(type(w) is not int or w < 1 or w % 2 == 0 for w in scales)
+            or any(a >= b for a, b in zip(scales, scales[1:]))):
+        raise ValueError("Multiscale Lempel-Ziv requires at least two increasing positive odd scales.")
+    return scales
+
+
 def _band_label(band):
     if not isinstance(band, dict):
         return ""
@@ -727,7 +844,63 @@ def _graph_complexity(weights):
     return entropy * divergence
 
 
-def _graph_parameters(params, selected_features, sources):
+def _global_distances(weights):
+    # Only global results are exported. Zero weights represent missing edges.
+    lengths = np.divide(1., weights, out=np.zeros_like(weights), where=weights != 0)
+    distances = shortest_path(lengths, method="FW", directed=False)
+    paths = distances[~np.eye(len(weights), dtype=bool)]
+    return paths.mean(), np.mean(1. / paths)
+
+
+def _aec(epochs, orthogonalize):
+    if not orthogonalize or epochs.ndim != 3 or not len(epochs):
+        return connectivity.aec(epochs, orthogonalize)
+    # The kernel builds a channels? by channels? correlation matrix per
+    # concurrent epoch. Limit both that and the expanded analytic signal.
+    _, samples, channels = epochs.shape
+    per_epoch = 8 * channels**4 + 64 * samples * channels**2
+    batch = max(1, min(8, (256 << 20) // max(1, per_epoch)))
+    return np.concatenate([connectivity.aec(epochs[i:i + batch], True)
+                           for i in range(0, len(epochs), batch)], axis=0)
+
+
+def _phase_parameters(epochs, names):
+    # MEDUSA phase metrics are symmetric. Bound temporary storage by batching
+    # epochs and evaluate each unordered channel pair only once.
+    signal = epochs[None, ...] if epochs.ndim == 2 else epochs
+    count, samples, channels = signal.shape
+    i, j = np.triu_indices(channels, 1)
+    batch = max(1, 1_000_000 // max(1, samples * len(i)))
+    outputs = {}
+    for start in range(0, count, batch):
+        analytic = transforms.hilbert(signal[start:start + batch])
+        if "aec" in names:
+            if "aec" not in outputs:
+                outputs["aec"] = np.empty((count, channels, channels))
+            for offset, envelope in enumerate(np.log(np.abs(analytic) ** 2)):
+                outputs["aec"][start + offset] = np.corrcoef(envelope, rowvar=False)
+        phase = np.angle(analytic)
+        delta = np.ascontiguousarray(phase[:, :, i] - phase[:, :, j])
+        values = {}
+        if "plv" in names:
+            values["plv"] = np.abs(np.sum(np.exp(1j * delta), axis=1)) / samples
+        if "pli" in names or "wpli" in names:
+            imaginary = np.sin(delta)
+            if "pli" in names:
+                values["pli"] = np.abs(np.mean(np.sign(imaginary), axis=1))
+            if "wpli" in names:
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    values["wpli"] = np.nan_to_num(
+                        np.abs(imaginary.mean(axis=1)) / np.abs(imaginary).mean(axis=1))
+        for name, pairs in values.items():
+            if name not in outputs:
+                outputs[name] = np.ones((count, channels, channels), dtype=pairs.dtype)
+            block = outputs[name][start:start + batch]
+            block[:, i, j] = block[:, j, i] = pairs
+    return {name: value[0] if epochs.ndim == 2 else value for name, value in outputs.items()}
+
+
+def _graph_parameters(params, selected_features, sources, report=None):
     from medusa import graph
 
     graph_funcs = {
@@ -755,31 +928,42 @@ def _graph_parameters(params, selected_features, sources):
         if matrices.ndim != 3 or matrices.shape[1] != matrices.shape[2] or matrices.shape[1] < 2:
             raise ValueError(f"{source}: graph metrics require square matrices with at least two channels.")
         results = {key: [] for key in graph_funcs if key in selected_features}
-        for epoch, matrix in enumerate(matrices):
-            # Weighted, undirected connection magnitudes, without self-loops.
-            weights = (np.abs(matrix) + np.abs(matrix.T)) / 2
+        # Prepare undirected weights once, then finish all epochs of each metric.
+        magnitudes = np.abs(matrices)
+        weights_by_epoch = (magnitudes + magnitudes.swapaxes(1, 2)) / 2
+        for epoch, weights in enumerate(weights_by_epoch):
             np.fill_diagonal(weights, 0)
             if not np.isfinite(weights).all():
                 raise ValueError(f"{source}, epoch {epoch + 1}: non-finite graph weights.")
-            for key, values in results.items():
-                # Several kernel functions invert or otherwise modify W in place.
+        communities = []
+        path_lengths = []
+        for key, values in results.items():
+            if report:
+                report(key, source)
+            for epoch, weights in enumerate(weights_by_epoch):
                 with np.errstate(divide="ignore", invalid="ignore"):
-                    try:
+                    if key == "efficiency":
+                        length, result = _global_distances(weights)
+                        path_lengths.append(length)
+                    elif key == "path_length":
+                        result = path_lengths[epoch] if path_lengths else _global_distances(weights)[0]
+                    elif key == "density":
+                        degree = results["degree"][epoch] if "degree" in results else graph.degree(weights)
+                        n = len(weights)
+                        result = degree.sum() / (n * (n - 1) / 2)
+                    elif key == "modularity":
+                        result, labels = graph.modularity(weights.copy())
+                        communities.append(labels.ravel())
+                    elif key == "participation_coefficient":
+                        # Use the same stochastic partition as the exported modularity.
+                        labels = communities[epoch] if communities else graph.modularity(weights.copy())[1].ravel()
+                        strength = weights.sum(axis=1)
+                        fractions = np.array([weights[:, labels == label].sum(axis=1)
+                                              for label in np.unique(labels)]) / strength
+                        result = np.where(strength > 0, 1 - (fractions ** 2).sum(axis=0), 0)
+                    else:
+                        # Some kernel functions modify the input in place.
                         result = graph_funcs[key](weights.copy())
-                    except AttributeError as exc:
-                        # Kernel 2.0 can bind sibling modules to their re-exported functions.
-                        if key == "density" and exc.name == "__degree":
-                            n = len(weights)
-                            result = graph.degree(weights).sum() / (n * (n - 1) / 2)
-                        elif key == "participation_coefficient" and exc.name in ("modularity", "degree"):
-                            _, communities = graph.modularity(weights.copy())
-                            labels = communities.ravel()
-                            strength = weights.sum(axis=1)
-                            fractions = np.array([weights[:, labels == label].sum(axis=1)
-                                                  for label in np.unique(labels)]) / strength
-                            result = np.where(strength > 0, 1 - (fractions ** 2).sum(axis=0), 0)
-                        else:
-                            raise
                 # Density, efficiency, modularity and path length return extra diagnostics.
                 if isinstance(result, tuple):
                     result = result[0]
@@ -788,10 +972,13 @@ def _graph_parameters(params, selected_features, sources):
             params[f"{key}_{source}"] = np.asarray(values)
 
 
-def compute_parameters(epochs, fs, band, state):
+def compute_parameters(epochs, fs, band, state, metric_callback=None):
     # Initialize dict that will contain all the computed parameters
     params = {}
     selected_features = {str(feature) for feature in state.get('selected_features', [])}
+    graph_metrics = selected_features & GRAPH_METRICS
+    if graph_metrics and selected_features.isdisjoint(CONNECTIVITY_IDS):
+        raise ValueError("Graph metrics require a connectivity measure.")
 
     ## BASIC STATISTICAL PARAMETERS
     stat_funcs = {
@@ -801,92 +988,12 @@ def compute_parameters(epochs, fs, band, state):
         'kurtosis': kurtosis,
         'skewness': skew
     }
-    # Account if only one (2D array) or multiple epoch are present (3D array)
-    axis = 0 if epochs.ndim == 2 else 1
-    # For each parameter...
-    for name, func in stat_funcs.items():
-        # If selected...
-        if name in selected_features:
-            # Compute it
-            val = func(epochs, axis=axis)
-            # Store in the params dict
-            params[f"{name}"] = val
-
-    ## POWER SPECTRAL DENSITY (PSD)
-    # PSD is computed when it is selected or needed by another spectral metric.
-    needs_psd = (
-        'psd' in selected_features
-        or "absolute_band_power" in selected_features
-        or "relative_band_power" in selected_features
-        or any(feature in selected_features for feature in ("median_frequency", "spectral_entropy"))
-    )
-    if needs_psd:
-        # Use user-defined parameters for segmenting and windowing
-        psd_params = _feature_params(state, "psd")
-        segment_psd = float(psd_params.get('segment_percent', 80)) / 100
-        overlap_psd = float(psd_params.get('overlap_percent', 50)) / 100
-        window_psd = psd_params.get('window', 'hamming')
-
-        # Compute PSD using specified segment and window settings
-        fxx, psd = transforms.power_spectral_density(epochs, fs, segment_psd, overlap_psd, window_psd)
-
-        # Store PSD values
-        if 'psd' in selected_features:
-            try:
-                params['psd'] = {
-                    'values': psd,
-                    'freqs': fxx
-                }
-            except Exception as e:
-                print(e)
-
-    ## SPECTRAL METRICS - RELATIVE POWER
-    if band['id'].lower() == 'broadband' and "relative_band_power" in selected_features:
-        val = []
-
-        # The bands will be different if band segmentation is enabled or not
-        relative_band_power_params = _feature_params(state, "relative_band_power")
-        selected_bands = relative_band_power_params.get('selected_frequency_bands', [])
-
-        # Define broadband range based on the broadband limits
-        min_val = band['low_cut']
-        max_val = band['high_cut']
-
-        # Loop through each selected band
-        for band_rp in selected_bands:
-            band_id = _band_label(band_rp)
-            if band_id and band_id != 'broadband':
-                # Define band parameters
-                band_range = [band_rp["low_cut"], band_rp["high_cut"]]
-                # Compute the metric
-                val_band = spectral.band_power(psd, fs, band_range, 'relative',[min_val, max_val])
-                val.append({"band": band_id, "value": val_band})
-
-        if val:
-            params["relative_band_power"] = val
-
-    ## SPECTRAL METRICS - OTHERS
     spectral_funcs = {
         "absolute_band_power": spectral.band_power,
         "median_frequency": spectral.median_frequency,
         "spectral_entropy": nonlinear.shannon_spectral_entropy
     }
 
-    # For each parameter...
-    for name, func in spectral_funcs.items():
-        # If selected...
-        if name in selected_features:
-            # Get the current band range
-            band_range = [band['low_cut'], band['high_cut']]
-            # Compute the metric
-            if name == 'absolute_band_power':
-                val = func(psd, fs, band_range, 'absolute')
-            else:
-                val = func(psd, fs, band_range)
-            # Store in the params dict
-            params[f"{name}"] = val
-
-    ## NONLINEAR METRICS
     nonlinear_funcs = {
         'ctm': lambda: nonlinear.central_tendency_measure(epochs, state['feature_params']['ctm']['r']),
         'sample_entropy': lambda: nonlinear.sample_entropy(epochs,
@@ -897,36 +1004,94 @@ def compute_parameters(epochs, fs, band, state):
                                                                           state['feature_params']['multiscale_sample_entropy']['m'],
                                                                           state['feature_params']['multiscale_sample_entropy']['r']),
         'lempel_ziv_complexity': lambda: nonlinear.lempelziv_complexity(epochs),
-        'multiscale_lempel_ziv_complexity': lambda: nonlinear.multiscale_lempelziv_complexity(epochs, state['feature_params']['multiscale_lzc']['scales'])
+        'multiscale_lempel_ziv_complexity': lambda: nonlinear.multiscale_lempelziv_complexity(epochs, _lz_scales(state))
     }
 
-    # For each parameter...
-    for name, func in nonlinear_funcs.items():
-        # If selected...
-        if name in state['selected_features']:
-            # Compute it
-            val = func()
-            params[f"{name}"] = val
-
-    ## CONNECTIVITY METRICS
     connectivity_funcs = {
         'iac': lambda: connectivity.iac(epochs, _feature_params(state, 'iac').get('orthogonalize', True)),
-        'aec': lambda: connectivity.aec(epochs, _feature_params(state, 'aec').get('orthogonalize', True)),
+        'aec': lambda: _aec(epochs, _feature_params(state, 'aec').get('orthogonalize', True)),
         'plv': lambda: connectivity.plv(epochs),
         'pli': lambda: connectivity.pli(epochs),
         'wpli': lambda: connectivity.wpli(epochs),
     }
 
-    # For each parameter...
-    for name, func in connectivity_funcs.items():
-        # If selected...
-        if name in state['selected_features']:
-            # Compute it
-            val = func()
-            params[f"{name}"] = val
+    # Keep execution and progress in the same order. PSD can be an
+    # intermediate result even when it isn't requested as an output.
+    spectral_names = list(spectral_funcs)
+    if band["id"].lower() == "broadband":
+        spectral_names.insert(0, "relative_band_power")
+    needs_psd = "psd" in selected_features or not selected_features.isdisjoint(spectral_names)
+    order = [*stat_funcs, "psd", *spectral_names, *nonlinear_funcs, *connectivity_funcs]
+    sources = [name for name in connectivity_funcs if name in selected_features]
+    phase_names = selected_features & {"plv", "pli", "wpli"}
+    if "aec" in selected_features and not _feature_params(state, "aec").get("orthogonalize", True):
+        phase_names.add("aec")
+    if len(phase_names) < 2 or epochs.ndim not in (2, 3) or not epochs.size or not np.isfinite(epochs).all():
+        phase_names.clear()
+    phase_results = {}
+    total = len(selected_features.intersection(order)) + len(sources) * len(graph_metrics)
+    index = 0
 
-    ## GRAPH METRICS
-    if GRAPH_METRICS.intersection(selected_features):
-        _graph_parameters(params, selected_features, [key for key in connectivity_funcs if key in params])
+    def report(name, source=None):
+        nonlocal index
+        if metric_callback is None:
+            return
+        index += 1
+        label = (name.upper() if name in connectivity_funcs or name in {"ctm", "psd"}
+                 else name.replace("_", " ").capitalize())
+        if source:
+            label += f" ({source.upper()})"
+        metric_callback(index, total, label)
+
+    # Account if only one (2D array) or multiple epoch are present (3D array)
+    axis = 0 if epochs.ndim == 2 else 1
+    for name in order:
+        if name in selected_features:
+            report(name)
+        elif name != "psd" or not needs_psd:
+            continue
+
+        if name in stat_funcs:
+            params[name] = stat_funcs[name](epochs, axis=axis)
+        elif name == "psd":
+            settings = _feature_params(state, "psd")
+            fxx, psd = transforms.power_spectral_density(
+                epochs, fs,
+                float(settings.get("segment_percent", 80)) / 100,
+                float(settings.get("overlap_percent", 50)) / 100,
+                settings.get("window", "hamming"),
+            )
+            if name in selected_features:
+                params[name] = {"values": psd, "freqs": fxx}
+        elif name == "relative_band_power":
+            settings = _feature_params(state, name)
+            broadband = [band["low_cut"], band["high_cut"]]
+            values = []
+            for target in settings.get("selected_frequency_bands", []):
+                label = _band_label(target)
+                if label and label != "broadband":
+                    limits = [target["low_cut"], target["high_cut"]]
+                    power = spectral.band_power(psd, fs, limits, "relative", broadband)
+                    values.append({"band": label, "value": power})
+            if values:
+                params[name] = values
+        elif name in spectral_funcs:
+            limits = [band["low_cut"], band["high_cut"]]
+            if name == "absolute_band_power":
+                params[name] = spectral_funcs[name](psd, fs, limits, "absolute")
+            else:
+                params[name] = spectral_funcs[name](psd, fs, limits)
+        elif name in nonlinear_funcs:
+            params[name] = nonlinear_funcs[name]()
+        elif name in phase_names:
+            if not phase_results:
+                phase_results = _phase_parameters(epochs, phase_names)
+            params[name] = phase_results[name]
+        else:
+            params[name] = connectivity_funcs[name]()
+
+    # Graph metrics depend on the connectivity matrices computed above.
+    if graph_metrics:
+        _graph_parameters(params, selected_features, sources, report)
 
     return params

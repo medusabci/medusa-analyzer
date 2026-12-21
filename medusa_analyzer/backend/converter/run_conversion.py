@@ -61,6 +61,48 @@ def _json_safe(obj):
         return str(obj)
 
 
+def _recorder_timeline(data, content):
+    """Express Recorder samples and marks relative to this stream's first sample."""
+    times = np.asarray(content.times, dtype=float)
+    if not times.size or not np.isfinite(times).all() or content.fs <= 0:
+        raise ValueError("Invalid Recorder timestamps or sampling frequency")
+    start = times[0]
+    relative = times - start
+    span = relative.max() + 1 / content.fs
+    reference = data.data.get("eeg", content)
+    ref_start = float(reference.times[0])
+    ref_end = float(reference.times[-1])
+    # Disjoint clocks cannot be synchronized precisely without common markers.
+    estimated = start >= ref_end + 1 / reference.fs or start + span <= ref_start
+    offset = ref_start if estimated else start
+    # Uniform streams are reconstructed on an N/fs axis by the Analyzer.
+    if not estimated and np.isclose(span, len(times) / content.fs, rtol=0.01):
+        span = min(span, len(times) / content.fs)
+    info = {"FirstSampleOffset": float(start),
+            "EventAlignment": "estimated" if estimated else "relative"}
+    if data.events is None:
+        return relative, None, info
+    df = data.events.df.copy()
+    onset = df["onset"].astype(float)
+    duration = df["duration"].astype(float)
+    # Older kernels stored the absolute final EEG timestamp for unpaired marks.
+    origin = data.experiment.get("time_origin")
+    if origin is not None and "mark_type" in df:
+        unclosed = df["mark_type"].eq("condition") & duration.eq(float(origin) + ref_end)
+        duration = duration.mask(unclosed, (ref_end - onset).clip(lower=0))
+    local = onset - offset
+    stop = local + duration
+    keep = (local < span) & ((local >= 0) | (stop > 0))
+    df["onset"] = local.clip(lower=0)
+    df["duration"] = (stop.clip(upper=span) - df["onset"]).clip(lower=0)
+    if estimated:
+        df["alignment_status"] = np.where(
+            (local < 0) | (stop > span + 0.1), "estimated_partial", "estimated"
+        )
+    info["ExcludedEventCount"] = int((~keep).sum())
+    return relative, df.loc[keep], info
+
+
 def _convert_medusa_to_mpl(data: Recording, output_path: Path):
 
     if not hasattr(data, "bids"):
@@ -141,6 +183,11 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
         sidecar = {k: v for k, v in data.sidecars[data_type].items()}
         if experiment is not None:
             sidecar.update(experiment)
+        times = content.times
+        event_rows = None
+        if (experiment or {}).get("Kind") == "recorder-marks":
+            times, event_rows, timing = _recorder_timeline(data, content)
+            sidecar.update(timing)
 
         sidecar = _json_safe(_remove_nulls(sidecar))  # Eliminación de campos null
         with open(full_output_path / f"{base_name}_{data_type}.json", 'w', encoding='utf-8') as f:
@@ -153,7 +200,7 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
         signal_export = {
             "fs": float(content.fs),
             "channels": ch_names,
-            "times": content.times.tolist(),
+            "times": times.tolist(),
             "signal": content.signal.tolist()
         }
 
@@ -162,16 +209,20 @@ def _convert_medusa_to_mpl(data: Recording, output_path: Path):
         with open(full_output_path / f"{base_name}_{data_type}.mpl", 'w', encoding='utf-8') as f:
             json.dump(signal_export, f)
 
-        _write_events_files(data.events, full_output_path, base_name)
+        _write_events_files(data.events, full_output_path, base_name, event_rows)
 
-def _write_events_files(events, output_path: Path, base_name: str):
+def _write_events_files(events, output_path: Path, base_name: str, event_rows=None):
     if events and hasattr(events, 'df'):
-        df_events = events.df
+        df_events = events.df if event_rows is None else event_rows
         # Export to TSV (BIDS uses 'n/a' for missing values)
         df_events.to_csv(output_path / f"{base_name}_events.tsv", sep='\t', index=False, na_rep='n/a')
 
         # Generate and export JSON sidecar according to BIDS dictionary structure
         events_sidecar = {}
+        if "alignment_status" in df_events:
+            events_sidecar["AlignmentStatus"] = {
+                "Description": "Alignment assumes simultaneous stream starts. Partial events were clipped to available samples."
+            }
         for col_name, desc_text in events.descriptions.items():
             events_sidecar[to_pascal_case(col_name)] = desc_text
         events_sidecar = _json_safe(_remove_nulls(events_sidecar))  # Eliminación de campos null

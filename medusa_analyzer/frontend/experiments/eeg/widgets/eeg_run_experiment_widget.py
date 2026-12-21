@@ -9,6 +9,12 @@ class EEGRunExperimentWidget(RunExperimentWidget):
         # Inicializa la clase padre genérica con los parámetros necesarios
         super().__init__(experiment_info, defaults, state)
 
+    def log_callback(self, message: str, role: str = "info"):
+        if role == "metric":
+            self.status_label.setText(message)
+            return
+        super().log_callback(message, role)
+
     def run_pipeline(self):
         """Start the converter pipeline in a background worker."""
         if self.pipeline_running:
