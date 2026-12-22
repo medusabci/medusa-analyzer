@@ -9,8 +9,10 @@ from scipy.sparse.csgraph import shortest_path
 from time import perf_counter
 from scipy.stats import kurtosis, skew
 import csv
+import hashlib
 from pathlib import Path
 import json
+from tempfile import NamedTemporaryFile
 
 from medusa.signal import frequency_filtering, spatial_filtering, artifact_removal, segmentation, transforms
 from medusa.signal.metrics import *
@@ -222,6 +224,8 @@ def _parallel_recordings(state, recordings, workers, update, log):
 
 
 def _process_recording(state, file, idx_file, total_files, progress_callback, log_callback):
+    subj_id = Path(file['path']).stem
+
     # Store the bands if band segmentation is enabled, otherwise use broadband
     bands = state['preprocessing']['selected_frequency_bands']
     # Sorted bands to have broadband in the first position
@@ -244,8 +248,13 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
     error_found = False
 
     rejection_summary, execution_logs = [], []
-    subj_id = Path(file['path']).stem
     try:
+        checkpoint = _RecordingCheckpoint(state, file)
+        if checkpoint.is_complete():
+            msg = f"[{subj_id}] Already completed for this pipeline configuration. Skipping."
+            log_callback(msg, "")
+            progress_callback(100)
+            return checkpoint.data["rejection_summary"], [msg], False
 
         #0 Load data
         data = build_recording(file['path'], file['datatype'])
@@ -296,7 +305,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
         # Convert once when building the output payload.
         save_outputs(
             build_output_dict(processed_signal, _convert(times), channs, fs),
-            file, None, None, 'preprocessed', state
+            file, None, None, 'preprocessed', state, write_output=checkpoint.write_output
         )
 
         # Logs
@@ -341,7 +350,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                         'n_rejected': n_rejected
                     })
 
-            del epochs, epochs_base, epochs_base_evt  # Free memory
+            del epochs
 
         ## Third step: Band segmentation
         # For each band...
@@ -421,7 +430,8 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                     save_outputs(
                         build_output_dict(epochs[base_evt][evt], _convert(current_times_epochs), channs,
                             current_fs, time_unit="ms"),
-                        file, band_name, (base_evt, evt), 'segmented', state
+                        file, band_name, (base_evt, evt), 'segmented', state,
+                        write_output=checkpoint.write_output,
                     )
 
                     if n_cha == 1:
@@ -445,7 +455,8 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
                     end = perf_counter()
                     for (name, start), (_, stop) in zip(timings, timings[1:] + [(None, end)]):
                         execution_logs.append(f"[{subj_id}] {band_name}/{evt} {name}: {stop-start:.6f} s")
-                    save_outputs(params, file, band_name, (base_evt, evt), 'parameters', state)
+                    save_outputs(params, file, band_name, (base_evt, evt), 'parameters', state,
+                                 write_output=checkpoint.write_output)
 
                     # Logs
                     progress_callback(int(100 * (event_start + steps_per_event) / total_steps))
@@ -455,6 +466,8 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
 
             progress_callback(int(100 * (band_start + steps_per_band) / total_steps))
 
+        checkpoint.complete(rejection_summary)
+
     # Exception handling
     except Exception as e:
         error_found = True
@@ -462,6 +475,89 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
         log_callback(msg, "error")
         execution_logs.append("[ERROR] " + msg)
     return rejection_summary, execution_logs, error_found
+
+
+def _file_stamp(path):
+    stat = path.stat()
+    return [stat.st_size, stat.st_mtime_ns]
+
+
+def _write_json_atomically(path, data):
+    with NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
+                            delete=False) as stream:
+        temporary_path = Path(stream.name)
+        try:
+            json.dump(data, stream)
+            stream.close()
+            temporary_path.replace(path)
+        finally:
+            stream.close()
+            temporary_path.unlink(missing_ok=True)
+
+
+class _RecordingCheckpoint:
+    def __init__(self, state, file):
+        self.root = Path(state["output_derivatives_path"]).resolve()
+        relative_output = Path(file["relative_path"]).with_suffix(".json")
+        self.path = self.root / ".eeg_pipeline_checkpoints" / relative_output
+        self.source = Path(file["path"]).resolve()
+        self.configuration = {
+            "datatype": file["datatype"],
+            "sampling_frequency": state["metadata"]["sampling_frequency"],
+            **{key: state.get(key) for key in
+               ("preprocessing", "segmentation", "selected_features", "feature_params")},
+        }
+        signature = self._signature()
+        self.data = {"signature": signature, "outputs": {}, "completed": False}
+        try:
+            previous = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        if previous["signature"] == signature:
+            self.data = previous
+        elif any((self.root / name).exists() for name in previous["outputs"]):
+            raise ValueError("Recording input or pipeline configuration changed. Choose a new output folder.")
+
+    def _signature(self):
+        events_path = _find_events_for_recording(self.source)
+        inputs = [self.source] + ([events_path] if events_path is not None else [])
+        payload = {
+            "inputs": {str(path): _file_stamp(path) for path in inputs},
+            "configuration": _convert(self.configuration),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()
+
+    def is_complete(self):
+        if not self.data["completed"] or not self.data["outputs"]:
+            return False
+        try:
+            return all(_file_stamp(self.root / name) == stamp
+                       for name, stamp in self.data["outputs"].items())
+        except OSError:
+            return False
+
+    def _save(self):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        _write_json_atomically(self.path, self.data)
+
+    def write_output(self, path, data):
+        name = path.resolve().relative_to(self.root).as_posix()
+        outputs = self.data["outputs"]
+        if name not in outputs and path.exists():
+            raise FileExistsError(f"Output already exists without a checkpoint: {path}. Choose a new output folder.")
+        if self.data["completed"] or name not in outputs:
+            self.data["completed"] = False
+            outputs[name] = None
+            self._save()
+        _write_json_atomically(path, data)
+        outputs[name] = _file_stamp(path)
+
+    def complete(self, rejection_summary):
+        if self._signature() != self.data["signature"]:
+            raise ValueError("Recording input changed during processing.")
+        self.data["rejection_summary"] = _convert(rejection_summary)
+        self.data["completed"] = True
+        self._save()
 
 
 #################### HELPER FUNCTIONS
@@ -524,16 +620,20 @@ def _normalization_config(state):
     return normalization
 
 
-def _load_events_for_recording(recording_path: str | Path) -> pd.DataFrame:
+def _find_events_for_recording(recording_path: str | Path) -> Path | None:
     recording_path = Path(recording_path)
     base_name = recording_path.name.rsplit('_', 1)[0]
     candidates = [
         recording_path.parent / f"{base_name}_events.tsv",
         recording_path.parent.parent / f"{base_name}_events.tsv",
     ]
-    for events_path in candidates:
-        if events_path.exists():
-            return pd.read_table(events_path)
+    return next((path for path in candidates if path.exists()), None)
+
+
+def _load_events_for_recording(recording_path: str | Path) -> pd.DataFrame:
+    events_path = _find_events_for_recording(recording_path)
+    if events_path is not None:
+        return pd.read_table(events_path)
     return pd.DataFrame(columns=["onset", "duration", "trial_type"])
 
 
@@ -739,7 +839,7 @@ def _write_output(path, data):
         raise
 
 
-def save_outputs(data, file, band_name, evt, key, state):
+def save_outputs(data, file, band_name, evt, key, state, *, write_output=_write_output):
     """
     Guarda los resultados del pipeline en estructura semi-BIDS dentro de /derivatives.
 
@@ -764,7 +864,7 @@ def save_outputs(data, file, band_name, evt, key, state):
         output_path = output_path.with_suffix('.json')
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
-        _write_output(output_path, data)
+        write_output(output_path, data)
 
         # worker.log.emit(f"✅ Preprocessed saved: {output_path}", "")
 
@@ -775,7 +875,7 @@ def save_outputs(data, file, band_name, evt, key, state):
 
         output_path = output_path.with_stem(f"{output_path.stem}_band-{band_name.replace('-', '')}_segment-{evt}").with_suffix('.json')
 
-        _write_output(output_path, data)
+        write_output(output_path, data)
 
         # worker.log.emit(f"✅ Segmented saved: {output_path}", "")
 
@@ -800,13 +900,13 @@ def save_outputs(data, file, band_name, evt, key, state):
                                                         f"_band-{bname.replace('-', '')}_segment-{evt}").with_suffix('.json')
 
                     output_dict = {"param": _convert(val), "info": metric_label}
-                    _write_output(output_path, output_dict)
+                    write_output(output_path, output_dict)
 
                     # worker.log.emit(f"✅ Parameter saved: {output_path}", "")
 
             else:
                 output_dict = {"param": _convert(v), "info": metric_label}
-                _write_output(output_path, output_dict)
+                write_output(output_path, output_dict)
 
             # worker.log.emit(f"✅ Parameter saved: {output_path}", "")
 

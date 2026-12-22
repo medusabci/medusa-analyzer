@@ -10,6 +10,36 @@ from medusa_analyzer.backend.experiments import eeg_run_pipeline
 
 
 class EEGRunPipelineParameterTests(unittest.TestCase):
+    def test_recording_checkpoint_resumes_partial_outputs_and_checks_events(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sub-01_eeg.mpl"
+            source.write_text("{}", encoding="utf-8")
+            state = {"output_derivatives_path": str(root),
+                     "metadata": {"sampling_frequency": 250}}
+            recording = {"path": str(source), "relative_path": source.name, "datatype": "eeg"}
+            preprocessed = root / "preprocessed.json"
+            metric = root / "metric.json"
+
+            checkpoint = eeg_run_pipeline._RecordingCheckpoint(state, recording)
+            checkpoint.write_output(preprocessed, {"signal": []})
+
+            resumed = eeg_run_pipeline._RecordingCheckpoint(state, recording)
+            self.assertFalse(resumed.is_complete())
+            resumed.write_output(preprocessed, {"signal": [1]})
+            resumed.write_output(metric, {"param": [1]})
+            resumed.complete([])
+
+            completed = eeg_run_pipeline._RecordingCheckpoint(state, recording)
+            self.assertTrue(completed.is_complete())
+            metric.unlink()
+            self.assertFalse(completed.is_complete())
+
+            events_path = root / "sub-01_events.tsv"
+            events_path.write_text("onset\tduration\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "input or pipeline configuration changed"):
+                eeg_run_pipeline._RecordingCheckpoint(state, recording)
+
     def test_graph_complexity_handles_zero_diagonal_and_missing_edges(self):
         for weight in (0., 0.5):
             matrix = np.array([[0., 1., weight], [1., 0., 0.2], [weight, 0.2, 0.]])
