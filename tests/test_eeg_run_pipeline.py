@@ -10,6 +10,28 @@ from medusa_analyzer.backend.experiments import eeg_run_pipeline
 
 
 class EEGRunPipelineParameterTests(unittest.TestCase):
+    def test_segment_names_with_different_separators_merge_and_warn(self):
+        epochs = {"full_recording": {
+            "eyes-open": np.ones((1, 3, 2)),
+            "eyes_open": np.full((2, 3, 2), 2),
+            "eyesopen": np.full((1, 3, 2), 3),
+            "eyes-closed": np.zeros((1, 3, 2)),
+        }}
+        logs = []
+        warnings = []
+        merged = eeg_run_pipeline._merge_segment_epochs(
+            epochs, lambda message, role: warnings.append((message, role)), logs, "sub-01")
+
+        self.assertEqual(list(merged["full_recording"]), ["eyes-open", "eyes-closed"])
+        np.testing.assert_array_equal(merged["full_recording"]["eyes-open"][:, 0, 0],
+                                      [1, 2, 2, 3])
+        self.assertEqual(eeg_run_pipeline._segment_label(("full_recording", "eyes-open")), "eyesopen")
+        self.assertEqual(len(warnings), 1)
+        message, role = warnings[0]
+        self.assertEqual(role, "warning")
+        self.assertIn("eyes_open", message)
+        self.assertEqual(logs, ["[WARNING] " + message])
+
     def test_recording_checkpoint_resumes_partial_outputs_and_checks_events(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

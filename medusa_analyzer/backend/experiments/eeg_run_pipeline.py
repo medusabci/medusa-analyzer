@@ -323,6 +323,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
 
 
             epochs,_ = segment_signal(processed_signal, times, fs, events, state['segmentation'])
+            epochs = _merge_segment_epochs(epochs)
 
             # Get the thresholding parameters
             thres_k = state['segmentation']['thresholding']['sigma']
@@ -374,6 +375,8 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
 
             ## Fourth step: Segmentation
             epochs, times_epochs = segment_signal(processed_signal_band, times, fs, events, state['segmentation'], log_callback, execution_logs, subj_id)
+            epochs = _merge_segment_epochs(epochs, log_callback if idx_band == 0 else None,
+                                           execution_logs, subj_id)
 
             band_start = offset_file + idx_band * steps_per_band
             progress_callback(int(100 * (band_start + offset_band) / total_steps))
@@ -522,6 +525,7 @@ class _RecordingCheckpoint:
         events_path = _find_events_for_recording(self.source)
         inputs = [self.source] + ([events_path] if events_path is not None else [])
         payload = {
+            "segment_naming_version": 2,
             "inputs": {str(path): _file_stamp(path) for path in inputs},
             "configuration": _convert(self.configuration),
         }
@@ -822,8 +826,33 @@ def get_unique_file_path(path: Path) -> Path:
 
 def _segment_label(event):
     parts = event if isinstance(event, tuple) else (event,)
-    return '+'.join(quote(str(part), safe='').replace('_', '%5F').replace('-', '%2D')
-                    for part in parts if part != 'full_recording') or 'fullrecording'
+    labels = [str(part).replace('_', '').replace('-', '')
+              for part in parts if part != 'full_recording']
+    if any(not label for label in labels):
+        raise ValueError("An event name must contain a character other than '-' or '_'.")
+    return '+'.join(quote(label, safe='') for label in labels) or 'fullrecording'
+
+
+def _merge_segment_epochs(epochs, log_callback=None, execution_logs=None, subj_id=None):
+    by_label = {}
+    for base_event, conditions in epochs.items():
+        for event_name, event_epochs in conditions.items():
+            label = _segment_label((base_event, event_name))
+            by_label.setdefault(label, []).append((base_event, event_name, event_epochs))
+
+    merged = {}
+    for label, blocks in by_label.items():
+        base_event, event_name, event_epochs = blocks[0]
+        if len(blocks) > 1:
+            event_epochs = np.concatenate([block[2] for block in blocks], axis=0)
+            if log_callback is not None:
+                combinations = ", ".join(f"{base!r} / {event!r}" for base, event, _ in blocks)
+                message = f"[{subj_id}] Merging event combinations {combinations} into segment '{label}'."
+                log_callback(message, "warning")
+                if execution_logs is not None:
+                    execution_logs.append("[WARNING] " + message)
+        merged.setdefault(base_event, {})[event_name] = event_epochs
+    return merged
 
 
 def _write_output(path, data):
