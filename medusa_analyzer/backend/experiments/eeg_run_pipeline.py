@@ -540,11 +540,11 @@ def _load_events_for_recording(recording_path: str | Path) -> pd.DataFrame:
 def _event_response_status(events: pd.DataFrame) -> tuple[str, str]:
     """Describe whether the loaded events contain usable response values."""
     if events.empty:
-        return "No events were loaded; response cannot be checked.", "warning"
+        return "No events were found", "warning"
 
     if "response" not in events.columns:
         return (
-            f"Events loaded ({len(events)} row(s)); response column is missing.",
+            f"Events loaded ({len(events)} row(s)). No response column were found.",
             "warning",
         )
 
