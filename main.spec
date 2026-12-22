@@ -49,7 +49,6 @@ data_patterns = [
     "**/*.svg",
     "**/*.ico",
     "**/*.qss",
-    "**/*.xpm",
     "**/*.ttf",
     "**/*.otf",
 ]

@@ -1,4 +1,24 @@
-"""Stable categorical defaults shared by group controls and plots."""
+"""MEDUSA publication settings and stable group colors for scientific plots."""
+
+from contextlib import contextmanager
+
+import medusa_style as ms
+
+
+# These canvases preview the exported figure, including user-selected colors.
+# Keep paper light even when the surrounding workflow switches themes.
+PAPER = ms.LIGHT
+
+
+@contextmanager
+def publication_style():
+    from matplotlib import rc_context
+
+    settings = ms.mpl.rcparams(theme=PAPER)
+    settings["axes.grid"] = False  # Each plot selects its own grid axes.
+    with rc_context(settings):
+        yield
+
 
 # Okabe-Ito, followed by additional tones for the remaining 12 groups.
 GROUP_COLORS = (

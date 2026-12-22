@@ -130,7 +130,7 @@ class WorkflowShell(QWidget):
         self.back_button.setProperty("variant", "ghost")
         self.back_button.clicked.connect(self._go_back) # cuando se pulsa el botón, se emite la señal dashboard_requested
         self.next_button = QPushButton("Next")
-        self.next_button.setProperty("variant", "primary")
+        self.next_button.setProperty("accent", True)
         self.next_button.clicked.connect(self._go_next)
         actions.addWidget(self.back_button)
         actions.addStretch()

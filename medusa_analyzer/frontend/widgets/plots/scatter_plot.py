@@ -5,7 +5,7 @@ import re
 
 import numpy as np
 import scipy.io
-from ..plot_style import GROUP_MARKERS, group_color
+from ..plot_style import PAPER, GROUP_MARKERS, group_color
 from .base_plot import BasePlot
 
 class ScatterPlot(BasePlot):
@@ -112,7 +112,7 @@ class ScatterPlot(BasePlot):
             self.ax.scatter(x_values, y_values, s=size, alpha=alpha, label=group,
                             marker=GROUP_MARKERS[index % len(GROUP_MARKERS)],
                             facecolors="none" if hollow else color,
-                            edgecolors=color if hollow else "#242424",
+                            edgecolors=color if hollow else PAPER.plot_fg,
                             linewidths=1.1 if hollow else 0.45, zorder=3)
 
         if self.plot_params.get("show_line", False):
@@ -123,7 +123,7 @@ class ScatterPlot(BasePlot):
                 slope = centered @ (y - y.mean()) / (centered @ centered)
                 endpoints = np.array([x.min(), x.max()])
                 self.ax.plot(endpoints, y.mean() + slope * (endpoints - x.mean()),
-                             linewidth=1.1, color="#333333", zorder=2)
+                             linewidth=1.1, color=PAPER.plot_fg, zorder=2)
 
         self.ax.margins(x=0.06, y=0.09)
         if len(order) > 1:

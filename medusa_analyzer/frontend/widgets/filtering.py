@@ -256,7 +256,7 @@ class FilterControls(QFrame):
         # Leemos el orden mínimo y máximo
         fir_minimum_order, fir_maximum_order = _integer_bounds(fir, "minimum_order", "maximum_order")
         iir_minimum_order, iir_maximum_order = _integer_bounds(iir, "minimum_order", "maximum_order")
-        self.setProperty("role", "filter-controls")
+        self.setProperty("panel", True)
         self.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         root = QVBoxLayout(self)
         root.setContentsMargins(18, 16, 18, 16)
@@ -364,7 +364,7 @@ class FilterControls(QFrame):
         parameters_layout.addWidget(self.iir_widget)
         root.addWidget(self.parameters)
         self.error_label = QLabel() # etiqueta vacía para mostrar errores o warnings
-        self.error_label.setProperty("role", "error")
+        self.error_label.setProperty("state", "error")
         self.error_label.setWordWrap(True)
         self.error_label.hide() # lo ocultamos al inicio
         root.addWidget(self.error_label)
@@ -459,7 +459,7 @@ class FilterControls(QFrame):
             self.error_label.hide()
             return
 
-        self.error_label.setProperty("role", role)
+        self.error_label.setProperty("state", role)
         self.error_label.style().unpolish(self.error_label)
         self.error_label.style().polish(self.error_label)
         self.error_label.setText(message)

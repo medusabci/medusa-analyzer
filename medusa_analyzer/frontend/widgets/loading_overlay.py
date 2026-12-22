@@ -1,5 +1,6 @@
 """Reusable busy indicator for asynchronous operations."""
 
+import medusa_style as ms
 from PySide6.QtCore import QEvent, QRectF, Qt, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QFrame, QLabel, QVBoxLayout, QWidget
@@ -29,9 +30,9 @@ class Spinner(QWidget):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         ring = QRectF(self.rect()).adjusted(4, 4, -4, -4)
-        painter.setPen(QPen(QColor("#503340"), 4))
+        painter.setPen(QPen(QColor(ms.current_theme().border_strong), 4))
         painter.drawEllipse(ring)
-        pen = QPen(QColor("#FF8FAE"), 4)
+        pen = QPen(QColor(ms.current_theme().accent_primary), 4)
         pen.setCapStyle(Qt.PenCapStyle.RoundCap)
         painter.setPen(pen)
         painter.drawArc(ring, -16 * self.angle, 16 * 105)
@@ -43,14 +44,13 @@ class LoadingOverlay(QFrame):
         self.setObjectName("loadingOverlay")
         self.setCursor(Qt.CursorShape.BusyCursor)
         panel = QFrame()
-        panel.setProperty("role", "loading-panel")
+        panel.setProperty("panel", True)
         content = QVBoxLayout(panel)
         content.setContentsMargins(36, 24, 36, 24)
         content.setSpacing(14)
         self.spinner = Spinner()
         self.message = QLabel()
         self.message.setObjectName("panelTitle")
-        self.message.setStyleSheet("background: transparent;")
         content.addWidget(self.spinner, alignment=Qt.AlignmentFlag.AlignCenter)
         content.addWidget(self.message, alignment=Qt.AlignmentFlag.AlignCenter)
         layout = QVBoxLayout(self)

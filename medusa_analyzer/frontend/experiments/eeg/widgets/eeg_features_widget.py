@@ -48,7 +48,7 @@ class EEGFeaturesWidget(FeaturesWidget):
             description="Pick the feature blocks that should appear in the EEG processing configuration.")
 
         self.error_label = QLabel()
-        self.error_label.setProperty("role", "error")
+        self.error_label.setProperty("state", "error")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         self.widget().layout().insertWidget(2, self.error_label)

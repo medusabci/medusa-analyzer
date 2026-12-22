@@ -122,11 +122,11 @@ class ExperimentCard(QWidget):
         self.shadow = QGraphicsDropShadowEffect(self.surface) # creamos una sombra para surface
         self.shadow.setBlurRadius(25)
         self.shadow.setOffset(0, 7)
-        self.shadow.setColor(QColor(54, 30, 39, 36))
+        self.shadow.setColor(QColor(0, 0, 0, 36))
         self.surface.setGraphicsEffect(self.shadow) # aplicamos la sombra al panel
 
         root = QVBoxLayout(self.surface) # layout vertical dentro de surface
-        root.setContentsMargins(30, 24, 30, 27)
+        root.setContentsMargins(22, 18, 22, 20)
         root.setSpacing(0)
 
         badge_row = QHBoxLayout()
@@ -134,21 +134,22 @@ class ExperimentCard(QWidget):
         # Etiqueta del estado. Si estatus tiene texto, usa ese. Sino puede ser "Available" o "Coming soon"
         badge = QLabel(status or ("Available" if enabled else "Coming soon"))
         badge.setObjectName("moduleBadge")
+        badge.setProperty("chip", True)
         badge.setProperty("status", "ready" if enabled else "soon")
         badge_row.addWidget(badge)
         root.addLayout(badge_row)
-        root.addSpacing(13)
+        root.addSpacing(6)
 
         icon = QLabel()
         icon.setObjectName("moduleIcon")
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setFixedSize(126, 126)
+        icon.setFixedSize(112, 112)
         if icon_path is not None and icon_path.is_file():
-            icon.setPixmap(_render_circular_icon(icon_path, size=106))
+            icon.setPixmap(_render_circular_icon(icon_path, size=96))
         else:
             icon.setText(title)
         root.addWidget(icon, alignment=Qt.AlignmentFlag.AlignHCenter)
-        root.addSpacing(15)
+        root.addSpacing(11)
 
         title_label = QLabel(title) # Título
         title_label.setObjectName("moduleTitle")
@@ -160,7 +161,7 @@ class ExperimentCard(QWidget):
         accent_line.setObjectName("moduleAccent")
         accent_line.setFixedSize(48, 3)
         root.addWidget(accent_line, alignment=Qt.AlignmentFlag.AlignHCenter)
-        root.addSpacing(13)
+        root.addSpacing(10)
 
         description = QLabel(subtitle) # Texto descriptivo a partir del subtítulo
         description.setObjectName("moduleDescription")

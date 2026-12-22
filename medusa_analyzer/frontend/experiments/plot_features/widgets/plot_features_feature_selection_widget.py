@@ -5,6 +5,8 @@ from typing import Any
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
     QPushButton, QScrollArea, QTableWidget, QTableWidgetItem, QTableWidgetSelectionRange, QVBoxLayout, QWidget)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.validation import Validation
 
 
@@ -45,7 +47,7 @@ class PlotFeaturesFeatureSelectionWidget(QScrollArea):
     def _build_selection_panel(self) -> QFrame:
         """Crea el panel con buscador, acciones rapidas y la tabla de features."""
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(12)
@@ -81,10 +83,7 @@ class PlotFeaturesFeatureSelectionWidget(QScrollArea):
         self.table.itemSelectionChanged.connect(self._sync)
         layout.addWidget(self.table)
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus()
         layout.addWidget(self.status_label)
         return panel
 
@@ -181,13 +180,9 @@ class PlotFeaturesFeatureSelectionWidget(QScrollArea):
     def _update_status_label(self, selected_features: list[str]) -> None:
         """Actualiza el mensaje inferior con el estado de la seleccion."""
         if self.validation_errors:
-            self.status_label.setText(self.validation_errors[0])
-            self.status_label.setProperty("status", "error")
+            self.status_label.set_status("error", self.validation_errors[0])
         else:
-            self.status_label.setText(f"{len(selected_features)} feature(s) selected.")
-            self.status_label.setProperty("status", "ready")
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
+            self.status_label.set_status("ready", f"{len(selected_features)} feature(s) selected.")
 
     def _filter_features(self, text: str) -> None:
         """Oculta las filas que no coinciden con el texto de busqueda."""

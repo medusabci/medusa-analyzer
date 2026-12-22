@@ -1,5 +1,7 @@
 import unittest
 
+import medusa_style as ms
+
 from PySide6.QtWidgets import QApplication
 
 from medusa_analyzer.frontend.widgets.run_experiment import RunExperimentWidget
@@ -28,7 +30,7 @@ class RunExperimentLogTests(unittest.TestCase):
         widget.log_callback("info message", "")
         self.app.processEvents()
 
-        warning_color = widget.log_colors.warningColor.name()
+        warning_color = ms.current_theme().warning.lower()
         self.assertEqual(_text_color_name(widget, "warning message"), warning_color)
         self.assertNotEqual(_text_color_name(widget, "info message"), warning_color)
 

@@ -4,9 +4,10 @@ import logging
 import os
 from pathlib import Path
 
-from PySide6.QtGui import QFont, QIcon
+import medusa_style as ms
+from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication, QMainWindow, QMessageBox, QStackedWidget
-from PySide6.QtCore import Qt, QTimer, Slot
+from PySide6.QtCore import QSettings, QTimer, Slot
 
 from medusa_analyzer.frontend.dashboard import DashboardPage, build_dashboard_catalog
 from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments, preload_experiment
@@ -87,6 +88,7 @@ class MainWindow(QMainWindow):
         # Creamos el dashboard con las categorías y los items detectados
         self.dashboard = DashboardPage(categories, items)
         self.dashboard.route_requested.connect(self._open_experiment)
+        self.dashboard.hero.theme_requested.connect(self._change_theme)
 
         # Registramos la página dashboard en el router con la ruta "dashboard". Después se podrá hacer
         #'self.router.navigate("dashboard")'
@@ -101,6 +103,13 @@ class MainWindow(QMainWindow):
         self._loading_delay = QTimer(self)
         self._loading_delay.setSingleShot(True)
         self._loading_delay.timeout.connect(self._show_loading)
+
+    @Slot(str)
+    def _change_theme(self, theme: str) -> None:
+        if theme != ms.current_theme().name:
+            ms.use_theme(theme)
+            apply_windows_title_bar_theme(self)
+            QSettings().setValue("appearance/theme", theme)
 
     @Slot(str)
     def _open_experiment(self, route):
@@ -154,13 +163,28 @@ class MainWindow(QMainWindow):
         apply_windows_title_bar_theme(self)
 
 
+def _configure_theme(app: QApplication) -> None:
+    # Kernel selects light at first import. Do this on the GUI thread before
+    # styling the app, never in the worker that preloads Explorer.
+    import medusa.widgets  # noqa: F401
+
+    theme = QSettings().value("appearance/theme", "dark")
+    ms.use_theme(theme if theme in ("light", "dark") else "dark")
+    ms.qt.load_fonts()
+    ms.qt.style_app(app, extra_qss=_analyzer_qss())
+
+
+def _analyzer_qss() -> str:
+    return _style_asset_path("main.qss").read_text(encoding="utf-8")
+
+
 def _load_stylesheet() -> str:
-    path = Path(__file__).resolve().parent / "styles" / "main.qss"
-    return path.read_text(encoding="utf-8").replace("${STYLE_DIR}", path.parent.as_posix())
+    return ms.qt.stylesheet(extra_qss=_analyzer_qss())
 
 
 def _style_asset_path(filename: str) -> Path:
     return Path(__file__).resolve().parent / "styles" / filename
+
 
 def run() -> int:
     log_path = _configure_logging()
@@ -173,12 +197,9 @@ def run() -> int:
     # Icono de toda la aplicación
     icon = _application_icon()
     app.setWindowIcon(icon)
-    app.setStyle("Fusion")
-    app.setFont(QFont("Segoe UI", 10))
-    app.setStyleSheet(_load_stylesheet()) # Carga el QSS y se lo aplicamos a toda la aplicación
-
     splash = SplashScreen()
     splash.set_state(20, "Loading MEDUSA Analyzer...")
+    _configure_theme(app)
 
     splash.set_state(45, "Loading experiments...")
     window = MainWindow()

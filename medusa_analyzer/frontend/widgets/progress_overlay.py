@@ -1,4 +1,4 @@
-from PySide6.QtCore import Property, Qt
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QFrame,
@@ -8,19 +8,17 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
-    QTextEdit,
     QVBoxLayout,
     QWidget,
 )
 
-from medusa_analyzer.frontend.utils import append_log_line
+from medusa_analyzer.frontend.widgets.progress_log import ProgressLog
+
 
 class ProgressOverlay(QFrame):
     def __init__(self, parent: QWidget, show_log: bool = True):
         super().__init__(parent)
         self.show_log = show_log
-        self._error_color = QColor("#FFB6C2")
-        self._warning_color = QColor("#F6C177")
         self.setObjectName("progressOverlay")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
 
@@ -71,9 +69,7 @@ class ProgressOverlay(QFrame):
         panel_layout.addWidget(self.progress)
 
         if self.show_log:
-            self.log_area = QTextEdit()
-            self.log_area.setObjectName("progressLogArea")
-            self.log_area.setReadOnly(True)
+            self.log_area = ProgressLog()
             self.log_area.setMinimumHeight(150)
             self.log_area.setMaximumHeight(150)
             self.log_area.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
@@ -93,16 +89,8 @@ class ProgressOverlay(QFrame):
 
     def add_log_message(self, message: str, role: str = "info"):
         """Appends a message to the log area with a specific style."""
-        if not self.show_log:
-            return
-
-        color = None
-        if role == "error":
-            color = self.errorColor
-        elif role == "warning":
-            color = self.warningColor
-
-        append_log_line(self.log_area, message, color)
+        if self.show_log:
+            self.log_area.add_message(message, role)
 
     def start_process(self, text: str) -> None:
         self.label.setText(text)
@@ -136,23 +124,6 @@ class ProgressOverlay(QFrame):
         left = max(0, (self.width() - self.panel.width()) // 2)
         top = max(0, (self.height() - self.panel.height()) // 2)
         self.panel.move(left, top)
-
-    def get_error_color(self) -> QColor:
-        return QColor(self._error_color)
-
-    def set_error_color(self, color: QColor) -> None:
-        if color.isValid():
-            self._error_color = QColor(color)
-
-    def get_warning_color(self) -> QColor:
-        return QColor(self._warning_color)
-
-    def set_warning_color(self, color: QColor) -> None:
-        if color.isValid():
-            self._warning_color = QColor(color)
-
-    errorColor = Property(QColor, get_error_color, set_error_color)
-    warningColor = Property(QColor, get_warning_color, set_warning_color)
 
     def resizeEvent(self, event):
         if self.parentWidget():

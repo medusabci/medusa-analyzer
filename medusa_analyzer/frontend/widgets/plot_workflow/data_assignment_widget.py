@@ -8,6 +8,8 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderVi
 
 from .group_assignment_widget import (_available_items_for_target, _filter_table_items, _item_name_for_table_row,
     _target_item_names, _target_titles)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.validation import Validation
 
 class PlotDataAssignmentWidget(QScrollArea):
@@ -47,7 +49,7 @@ class PlotDataAssignmentWidget(QScrollArea):
 
     def _build_selection_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(12)
@@ -87,10 +89,7 @@ class PlotDataAssignmentWidget(QScrollArea):
         self.instruction_label.setWordWrap(True)
         layout.addWidget(self.instruction_label)
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus()
         layout.addWidget(self.status_label)
         return panel
 
@@ -178,13 +177,10 @@ class PlotDataAssignmentWidget(QScrollArea):
 
     def _update_status_label(self, selected_items: list[str]) -> None:
         if self.validation_errors:
-            self.status_label.setText(self.validation_errors[0])
-            self.status_label.setProperty("status", "error")
+            self.status_label.set_status("error", self.validation_errors[0])
         else:
-            self.status_label.setText(f"{len(selected_items)} {_target_item_names[self.current_target]}(s) selected.")
-            self.status_label.setProperty("status", "ready")
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
+            self.status_label.set_status(
+                "ready", f"{len(selected_items)} {_target_item_names[self.current_target]}(s) selected.")
 
     def _selected_items(self) -> list[str]:
         selected_items: list[str] = []

@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.utils import save_pipeline_config
 
 
@@ -191,7 +192,7 @@ class ReportWidget(QScrollArea):
         output_path = str(self.state.get(self._output_path_state_key()) or "No output path selected.")
 
         panel = QFrame()
-        panel.setProperty("role", "summary-section")
+        panel.setProperty("panel", True)
         layout = QGridLayout(panel)
         layout.setContentsMargins(24, 20, 24, 20)
         heading = QLabel("Output")
@@ -213,10 +214,7 @@ class ReportWidget(QScrollArea):
         path_row.addWidget(path_label, 1)
         path_row.addWidget(select_button)
 
-        status = QLabel(status_text)
-        status.setObjectName("selectionStatus")
-        status.setProperty("status", "ready" if valid else "error")
-        status.setWordWrap(True)
+        status = SelectionStatus(status_text, "ready" if valid else "error")
 
         layout.addWidget(key, 1, 0)
         layout.addLayout(path_row, 1, 1)
@@ -278,7 +276,7 @@ class ReportWidget(QScrollArea):
 
     def _section(self, title: str, rows: list[tuple[str, str]]) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "summary-section")
+        panel.setProperty("panel", True)
         layout = QGridLayout(panel)
         layout.setContentsMargins(24, 20, 24, 20)
         heading = QLabel(title)

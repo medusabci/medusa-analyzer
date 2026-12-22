@@ -97,7 +97,8 @@ class DashboardPage(QScrollArea):
         layout = QVBoxLayout(self.container) # Aquí metemos el hero y las categorías
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(28)
-        layout.addWidget(DashboardHero()) # Añadimos el dashboardHero (cabecera visual)
+        self.hero = DashboardHero()
+        layout.addWidget(self.hero)
 
         # Preparamos secciones y agrupamos items
         self.section_layouts: list[QVBoxLayout] = [] # guardamos los layouts de cada sección
@@ -121,6 +122,7 @@ class DashboardPage(QScrollArea):
         y devuelve un QFrame que será la sección completa"""
         section = QFrame()
         section.setObjectName("moduleSection")
+        section.setProperty("panel", True)
         section_layout = QVBoxLayout(section)
         section_layout.setContentsMargins(34, 29, 34, 34)
         section_layout.setSpacing(0)

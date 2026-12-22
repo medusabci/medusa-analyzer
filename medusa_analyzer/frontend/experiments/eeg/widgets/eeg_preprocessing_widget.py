@@ -100,7 +100,7 @@ class EEGPreprocessingWidget(QScrollArea):
         root.addSpacing(16)
 
         car_panel = QFrame() # CAR panel
-        car_panel.setProperty("role", "surface-panel")
+        car_panel.setProperty("panel", True)
         car_layout = QVBoxLayout(car_panel)
         car_layout.setContentsMargins(24, 20, 24, 20)
         car_title = QLabel("CAR")
@@ -138,7 +138,7 @@ class EEGPreprocessingWidget(QScrollArea):
         root.addLayout(filters_grid)
 
         bands_panel = QFrame() # Panel de las bandas
-        bands_panel.setProperty("role", "surface-panel")
+        bands_panel.setProperty("panel", True)
         bands_layout = QVBoxLayout(bands_panel)
         bands_layout.setContentsMargins(24, 20, 24, 20)
         bands_title = QLabel("Frequency bands")
@@ -168,7 +168,7 @@ class EEGPreprocessingWidget(QScrollArea):
     def _build_filter_plot_panel(self, title: str) -> tuple[QFrame, FilterPreviewPlot]:
         """Función para construir el panel visual de la respuesta en frecuencia de un filtro."""
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         panel.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
         panel_layout = QVBoxLayout(panel)
         panel_layout.setContentsMargins(24, 20, 24, 20)

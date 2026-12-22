@@ -16,6 +16,7 @@ import numpy as np
 from matplotlib.axes import Axes
 from matplotlib.lines import Line2D
 
+from ..plot_style import PAPER
 from .array_cache import ArrayCache
 from .recording_ids import normalize_recording_base_id, normalize_recording_id, recording_ignored_prefixes_from_state
 
@@ -204,7 +205,7 @@ class BasePlot(ABC):
         for name in self.group_order:
             handle = by_name.pop(name, None)
             if handle is None:
-                handle = Line2D([], [], linestyle="none", marker="x", color="#777777",
+                handle = Line2D([], [], linestyle="none", marker="x", color=PAPER.text_secondary,
                                 label=f"{name} ({missing})")
             ordered.append(handle)
         self.ax.legend(handles=ordered + list(by_name.values()), frameon=False, **kwargs)
@@ -256,18 +257,18 @@ class BasePlot(ABC):
 
     def style_publication_axes(self) -> None:
         ax = self.ax
-        ax.set_facecolor("white")
-        ax.figure.set_facecolor("white")
+        ax.set_facecolor(PAPER.plot_bg)
+        ax.figure.set_facecolor(PAPER.plot_bg)
         ax.set_axisbelow(True)
         ax.grid(False)
-        ax.grid(True, axis="y", color="#E5E5E5", linewidth=0.5, linestyle="-")
+        ax.grid(True, axis="y", color=PAPER.grid, linewidth=0.5, linestyle="-")
         ax.spines[["top", "right"]].set_visible(False)
         ax.spines[["bottom", "left"]].set_linewidth(0.75)
-        ax.tick_params(direction="out", width=0.75, length=3, colors="black",
+        ax.tick_params(direction="out", width=0.75, length=3, colors=PAPER.plot_fg,
                        labelsize=max(6, self.plot_params.get("font_size", 10) - 1))
         for axis in (ax.xaxis, ax.yaxis):
             axis.labelpad = 6
-            axis.label.set_color("black")
+            axis.label.set_color(PAPER.plot_fg)
 
     def safe_set_lim(self, method: str, lim) -> None:
         if not isinstance(lim, (list, tuple)) or len(lim) != 2:

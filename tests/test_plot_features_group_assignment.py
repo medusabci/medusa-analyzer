@@ -1,10 +1,11 @@
 import importlib
 import unittest
-from pathlib import Path
+import medusa_style as ms
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QApplication, QLabel
+from medusa_analyzer.frontend.app import _load_stylesheet
 
 
 group_assignment_module = importlib.import_module(
@@ -91,12 +92,12 @@ class PlotFeaturesGroupAssignmentWidgetTests(unittest.TestCase):
         bright_brush = group_assignment_module._group_text_brush({"group_color": "#1FE61F"})
         dark_brush = group_assignment_module._group_text_brush({"group_color": "#1F1FE6"})
 
-        self.assertEqual(bright_brush.color().name().upper(), "#1F171B")
-        self.assertEqual(dark_brush.color().name().upper(), "#FFF7FA")
+        self.assertGreater(ms.palette.contrast_ratio(bright_brush.color().name(), "#1FE61F"), 4.5)
+        self.assertGreater(ms.palette.contrast_ratio(dark_brush.color().name(), "#1F1FE6"), 4.5)
 
     def test_assigned_row_renders_group_color_with_stylesheet(self):
         previous_stylesheet = self.app.styleSheet()
-        self.app.setStyleSheet(Path("medusa_analyzer/frontend/styles/main.qss").read_text(encoding="utf-8"))
+        self.app.setStyleSheet(_load_stylesheet())
         try:
             state = {
                 "analysis_mode": "within",

@@ -14,6 +14,9 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
+from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
 from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, GraphComparisonPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
@@ -67,10 +70,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         self.tabs.currentChanged.connect(lambda _index: self._schedule_current_feature_draw())
         root.addWidget(self.tabs, 1)
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus()
         root.addWidget(self.status_label)
 
         self._refresh_from_state()
@@ -115,13 +115,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             self._sync_feature_config(feature_id, emit_changed=False, draw_plot=False)
 
         if not selected_features:
-            self.status_label.setText("Select at least one feature before configuring plots.")
-            self.status_label.setProperty("status", "error")
+            self.status_label.set_status("error", "Select at least one feature before configuring plots.")
         else:
-            self.status_label.setText(f"{len(selected_features)} plot tab(s) ready.")
-            self.status_label.setProperty("status", "ready")
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
+            self.status_label.set_status("ready", f"{len(selected_features)} plot tab(s) ready.")
         self._schedule_current_feature_draw()
 
     def _build_feature_tab(self, feature_id: str, available_plots: list[dict[str, Any]]) -> QWidget:
@@ -139,7 +135,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         control_scroll.setWidgetResizable(True)
         control_scroll.setFrameShape(QFrame.Shape.NoFrame)
         control_panel = QFrame()
-        control_panel.setProperty("role", "surface-panel")
+        control_panel.setProperty("panel", True)
         control_layout = QVBoxLayout(control_panel)
         control_layout.setContentsMargins(20, 18, 20, 18)
         control_layout.setSpacing(12)
@@ -255,7 +251,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         control_layout.addStretch()
 
         figure_panel = QFrame()
-        figure_panel.setProperty("role", "plot-preview-panel")
+        figure_panel.setProperty("panel", True)
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
         figure_header = QHBoxLayout()
@@ -263,17 +259,14 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         figure_title = QLabel("Figure")
         figure_title.setObjectName("panelTitle")
         export_button = QPushButton("Export")
-        export_button.setProperty("variant", "primary")
+        export_button.setProperty("accent", True)
         export_button.setProperty("role", "plot-export-button")
-        export_status = QLabel("")
-        export_status.setObjectName("selectionStatus")
-        export_status.setProperty("status", "idle")
-        export_status.setWordWrap(True)
+        export_status = SelectionStatus()
         figure_header.addWidget(figure_title)
         figure_header.addStretch()
         figure_header.addWidget(export_button)
         figure_layout.addLayout(figure_header)
-        figure = Figure(figsize=(8, 5), dpi=100)
+        figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         canvas = FigureCanvas(figure)
         canvas.setMinimumHeight(420)
         figure_layout.addWidget(canvas, 1)
@@ -587,7 +580,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
     def _check_iac(self):
         if self._iac_job and self._iac_progress:
-            self.feature_tabs["iac"]["export_status"].setText(
+            self.feature_tabs["iac"]["export_status"].set_status("idle",
                 "Reading {name} ({percent}%)".format(**self._iac_progress))
         if self._iac_job and self._iac_job[2].done():
             self._iac_timer.stop()
@@ -642,6 +635,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 return feature_id
         return None
 
+    @publication_style()
     def _draw_feature_plot(self, feature_id: str, plot_id: str, band_id: str, selected_channels: list[int],
         visualization: dict[str, Any]) -> None:
         tab = self.feature_tabs[feature_id]
@@ -736,7 +730,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         ax.set_ylabel(y_label, fontsize=int(visualization.get("font_size", 10)),
             fontweight=str(visualization.get("font_weight", "normal")))
         ax.text(0.5, 0.5, message, transform=ax.transAxes, ha="center", va="center",
-            color="#756F77", fontsize=12, wrap=True)
+            color=PAPER.text_secondary, fontsize=12, wrap=True)
         ax.grid(True, linestyle="--", alpha=0.3)
 
     def _data_index_for_state(self) -> PlotDataIndex:
@@ -821,10 +815,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
         path_text = path_input.text().strip()
         if not path_text:
-            tab["export_status"].setText("Select an export path.")
-            tab["export_status"].setProperty("status", "error")
-            tab["export_status"].style().unpolish(tab["export_status"])
-            tab["export_status"].style().polish(tab["export_status"])
+            tab["export_status"].set_status("error", "Select an export path.")
             return
 
         try:
@@ -836,14 +827,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             figure.savefig(path_text, dpi=dpi_spin.value())
             tab["last_export"] = {"width": width_spin.value(), "height": height_spin.value(),
                 "dpi": dpi_spin.value(), "path": path_text}
-            tab["export_status"].setText(f"Saved to {path_text}")
-            tab["export_status"].setProperty("status", "ready")
+            tab["export_status"].set_status("ready", f"Saved to {path_text}")
         except Exception as error:
-            tab["export_status"].setText(str(error))
-            tab["export_status"].setProperty("status", "error")
-
-        tab["export_status"].style().unpolish(tab["export_status"])
-        tab["export_status"].style().polish(tab["export_status"])
+            tab["export_status"].set_status("error", str(error))
 
     def _available_plots_for_feature(self, feature_id: str) -> list[dict[str, Any]]:
         config_data = self.state.get("plot_features_config")

@@ -9,6 +9,7 @@ from ..plot_style import group_color as default_group_color
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QInputDialog, QLineEdit, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
 
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
 from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
 from medusa_analyzer.frontend.widgets.plots.recording_ids import (
@@ -133,7 +134,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
     def _build_folder_panel(self) -> QFrame:
         """Función para crear la zona en la que eliges derivatives"""
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(12)
@@ -154,10 +155,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
         row.addWidget(self.browse_button)
         layout.addLayout(row)
         # Label que se va actualizando
-        self.status_label = QLabel("Select a derivatives folder that contains config.json.")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus("Select a derivatives folder that contains config.json.")
         layout.addWidget(self.status_label)
 
         return panel
@@ -165,7 +163,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
     def _build_analysis_panel(self) -> QFrame:
         """Función para construir el panel con los tipos de análisis."""
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(12)
@@ -213,7 +211,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
     def _build_metadata_panel(self) -> QFrame:
         """Función para crear el panel donde se muestran los metadados"""
         self.metadata_panel = QFrame()
-        self.metadata_panel.setProperty("role", "surface-panel")
+        self.metadata_panel.setProperty("panel", True)
         self.metadata_layout = QGridLayout(self.metadata_panel)
         self.metadata_layout.setContentsMargins(24, 20, 24, 20)
         self.metadata_layout.setHorizontalSpacing(18)
@@ -354,10 +352,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
             self.changed.emit()
 
     def _set_status(self, text: str, status: str) -> None:
-        self.status_label.setText(text) # cambiamos el texto de la label de estado
-        self.status_label.setProperty("status", status) # estado ready o error
-        self.status_label.style().unpolish(self.status_label) # estilo
-        self.status_label.style().polish(self.status_label) # estilo
+        self.status_label.set_status(status, text) # estado ready o error
 
     def _show_metadata(self, metadata: dict[str, Any]) -> None:
         """Función para mostrar los metadatos"""

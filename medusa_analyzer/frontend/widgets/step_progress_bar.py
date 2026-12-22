@@ -1,3 +1,4 @@
+import medusa_style as ms
 from PySide6.QtCore import Property, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QWidget
@@ -13,16 +14,17 @@ class StepProgressBar(QWidget):
         self.labels = labels
         # Inicializamos los estados. Al principio, el primer estado está activo y los demás bloqueados.
         self.states = ["active"] + ["locked"] * (len(labels) - 1)
-        self._line_color = QColor("#DDD7D8")
-        self._locked_step_color = QColor("#C9C4C7")
-        self._active_step_color = QColor("#8A1538")
-        self._completed_step_color = QColor("#8A1538")
-        self._error_step_color = QColor("#C85663")
-        self._number_color = QColor("white")
-        self._locked_label_color = QColor("white")
-        self._active_label_color = QColor("#E35A82")
-        self._completed_label_color = QColor("white")
-        self._error_label_color = QColor("white") # TODO: si el fondo es claro no se ve
+        palette = ms.current_theme()
+        self._line_color = QColor(palette.border_strong)
+        self._locked_step_color = QColor(palette.border_strong)
+        self._active_step_color = QColor(palette.accent_primary)
+        self._completed_step_color = QColor(palette.accent_primary)
+        self._error_step_color = QColor(palette.error)
+        self._number_color = QColor(palette.text_on_accent)
+        self._locked_label_color = QColor(palette.text_secondary)
+        self._active_label_color = QColor(palette.link)
+        self._completed_label_color = QColor(palette.text_primary)
+        self._error_label_color = QColor(palette.error)
         self.setMinimumHeight(92)
         self.setProperty("role", "step-progress")
 
@@ -118,7 +120,7 @@ class StepProgressBar(QWidget):
         spacing = width / max(1, len(self.labels) - 1)
         painter.setPen(QPen(self._line_color, 3))
         painter.drawLine(margin, y, self.width() - margin, y)
-        font = QFont()
+        font = QFont(self.font())
         font.setBold(True)
         for index, (label, state) in enumerate(zip(self.labels, self.states)):
             x = int(margin + spacing * index)
@@ -126,7 +128,7 @@ class StepProgressBar(QWidget):
             painter.setPen(Qt.PenStyle.NoPen)
             painter.drawEllipse(x - 16, y - 16, 32, 32)
             painter.setFont(font)
-            painter.setPen(self._number_color)
+            painter.setPen(self.palette().windowText().color() if state == "locked" else self._number_color)
             painter.drawText(x - 16, y - 16, 32, 32, Qt.AlignmentFlag.AlignCenter, str(index + 1))
             painter.setPen(self._label_color(state))
             painter.drawText(x - 68, y + 24, 136, 28, Qt.AlignmentFlag.AlignHCenter, label)

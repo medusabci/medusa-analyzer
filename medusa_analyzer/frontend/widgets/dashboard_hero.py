@@ -13,8 +13,9 @@ MEDUSA Analyzer Dependencies:
     - None
 """
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QVBoxLayout
+import medusa_style as ms
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout
 
 
 class DashboardHero(QFrame):
@@ -23,6 +24,8 @@ class DashboardHero(QFrame):
     Constructs the widget hierarchy, applying container styles, branding labels
     (eyebrow, title, and subtitle), and an inline horizontal list of feature chips.
     """
+
+    theme_requested = Signal(str)
 
     def __init__(self):
         super().__init__()
@@ -47,7 +50,23 @@ class DashboardHero(QFrame):
         subtitle.setObjectName("dashboardHeroSubtitle")
         subtitle.setWordWrap(True)
 
-        root.addWidget(eyebrow)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        header.addWidget(eyebrow)
+        header.addStretch()
+        self.theme_group = QButtonGroup(self)
+        for theme in ("light", "dark"):
+            button = QPushButton(theme.title())
+            button.setAccessibleName(f"Use {theme} theme")
+            button.setObjectName(f"{theme}ThemeButton")
+            button.setProperty("chip", True)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setCheckable(True)
+            button.setChecked(ms.current_theme().name == theme)
+            button.clicked.connect(lambda checked, name=theme: self.theme_requested.emit(name))
+            self.theme_group.addButton(button)
+            header.addWidget(button)
+        root.addLayout(header)
         root.addSpacing(12)
         root.addWidget(title)
         root.addSpacing(8)
@@ -58,9 +77,10 @@ class DashboardHero(QFrame):
         self.chips.setSpacing(9)
 
         # Definimos dos chips
-        for text, tone in (("Guided pipelines", "burgundy"), ("BIDS compatible", "teal")):
+        for text, tone in (("Guided pipelines", "primary"), ("BIDS compatible", "secondary")):
             chip = QLabel(text)
             chip.setObjectName("heroChip")
+            chip.setProperty("chip", True)
             chip.setProperty("tone", tone)
             self.chips.addWidget(chip)
 

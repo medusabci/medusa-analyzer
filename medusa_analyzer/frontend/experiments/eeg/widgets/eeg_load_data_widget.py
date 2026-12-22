@@ -96,9 +96,7 @@ class EEGLoadDataWidget(LoadDataWidget):
             self._apply_group(groups[0])
         elif groups:
             self.group_combo.show()
-            self.status_label.setText(f"{len(groups)} recording configuration(s) found. Select one to continue.")
-            self.status_label.setProperty("status", "idle")
-            self._refresh_status_style()
+            self.status_label.set_status("idle", f"{len(groups)} recording configuration(s) found. Select one to continue.")
             self.changed.emit()
 
     def _configuration_selected(self, _: int) -> None:
@@ -107,9 +105,7 @@ class EEGLoadDataWidget(LoadDataWidget):
             self._clear_selected_configuration_state()
             self.files.clear()
             self.metadata_panel.hide()
-            self.status_label.setText(f"{len(self._configuration_groups)} recording configuration(s) found. Select one to continue.")
-            self.status_label.setProperty("status", "idle")
-            self._refresh_status_style()
+            self.status_label.set_status("idle", f"{len(self._configuration_groups)} recording configuration(s) found. Select one to continue.")
             self.changed.emit()
             return
 
@@ -135,9 +131,7 @@ class EEGLoadDataWidget(LoadDataWidget):
         nyquist = float(metadata["sampling_frequency"]) / 2
         self.state["broadband"] = {"id": "broadband", "title": "Broadband", "enabled": True,
             "low_cut": 0.1, "high_cut": nyquist}
-        self.status_label.setText(f"{metadata['n_recordings']} recording(s) selected.")
-        self.status_label.setProperty("status", "ready")
-        self._refresh_status_style()
+        self.status_label.set_status("ready", f"{metadata['n_recordings']} recording(s) selected.")
         self._show_recordings(selected_recordings)
         self._show_metadata(metadata)
         self.changed.emit()

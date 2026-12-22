@@ -1,37 +1,10 @@
 from typing import Any
 
-from PySide6.QtCore import Property, Signal
-from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QTextEdit, QVBoxLayout, QWidget
+from PySide6.QtCore import Signal
+from PySide6.QtWidgets import QFrame, QLabel, QProgressBar, QVBoxLayout, QWidget
 
-from medusa_analyzer.frontend.utils import append_log_line
+from medusa_analyzer.frontend.widgets.progress_log import ProgressLog
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
-
-
-class _ProgressLogColors(QFrame):
-    def __init__(self, parent: QWidget):
-        super().__init__(parent)
-        self._error_color = QColor("#FFB6C2")
-        self._warning_color = QColor("#F6C177")
-        self.setObjectName("progressOverlay")
-        self.hide()
-
-    def get_error_color(self) -> QColor:
-        return QColor(self._error_color)
-
-    def set_error_color(self, color: QColor) -> None:
-        if color.isValid():
-            self._error_color = QColor(color)
-
-    def get_warning_color(self) -> QColor:
-        return QColor(self._warning_color)
-
-    def set_warning_color(self, color: QColor) -> None:
-        if color.isValid():
-            self._warning_color = QColor(color)
-
-    errorColor = Property(QColor, get_error_color, set_error_color)
-    warningColor = Property(QColor, get_warning_color, set_warning_color)
 
 
 class RunExperimentWidget(QWidget):
@@ -47,7 +20,6 @@ class RunExperimentWidget(QWidget):
         self.runner = TaskRunner()
         self.pipeline_running = False
         self.setObjectName("runExperimentWidget")
-        self.log_colors = _ProgressLogColors(self)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
@@ -63,7 +35,7 @@ class RunExperimentWidget(QWidget):
         layout.addSpacing(18)
 
         progress_panel = QFrame()
-        progress_panel.setProperty("role", "surface-panel")
+        progress_panel.setProperty("panel", True)
         progress_layout = QVBoxLayout(progress_panel)
         progress_layout.setContentsMargins(24, 22, 24, 22)
 
@@ -76,9 +48,7 @@ class RunExperimentWidget(QWidget):
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
 
-        self.log_area = QTextEdit()
-        self.log_area.setObjectName("progressLogArea")
-        self.log_area.setReadOnly(True)
+        self.log_area = ProgressLog()
         self.log_area.setMinimumHeight(180)
 
         progress_layout.addWidget(self.status_label)
@@ -92,12 +62,7 @@ class RunExperimentWidget(QWidget):
 
     def log_callback(self, message: str, role: str = "info"):
         """Append a message to the inline conversion log."""
-        color = None
-        if role == "error":
-            color = self.log_colors.errorColor
-        elif role == "warning":
-            color = self.log_colors.warningColor
-        append_log_line(self.log_area, message, color)
+        self.log_area.add_message(message, role)
 
     def set_progress(self, value: int):
         """Set the inline progress value."""

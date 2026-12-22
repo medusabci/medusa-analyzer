@@ -3,14 +3,11 @@ from __future__ import annotations
 import logging
 import sys
 
+import medusa_style as ms
 from PySide6.QtWidgets import QWidget
 
 
 logger = logging.getLogger(__name__)
-
-TITLE_BAR_COLOR = "#181215"
-TITLE_BAR_TEXT_COLOR = "#F7F1F3"
-TITLE_BAR_BORDER_COLOR = "#3A2931"
 
 
 def _colorref(hex_color: str) -> int:
@@ -31,10 +28,11 @@ def apply_windows_title_bar_theme(window: QWidget) -> None:
         import ctypes
 
         hwnd = ctypes.c_void_p(int(window.winId()))
-        dark_mode = ctypes.c_int(1)
-        caption_color = ctypes.c_int(_colorref(TITLE_BAR_COLOR))
-        text_color = ctypes.c_int(_colorref(TITLE_BAR_TEXT_COLOR))
-        border_color = ctypes.c_int(_colorref(TITLE_BAR_BORDER_COLOR))
+        palette = ms.current_theme()
+        dark_mode = ctypes.c_int(palette.is_dark)
+        caption_color = ctypes.c_int(_colorref(palette.background))
+        text_color = ctypes.c_int(_colorref(palette.text_primary))
+        border_color = ctypes.c_int(_colorref(palette.border))
 
         dwm = ctypes.windll.dwmapi
         for attribute in (20, 19):

@@ -6,7 +6,7 @@ import matplotlib.colors as mcolors
 import numpy as np
 import scipy.io
 
-from ..plot_style import group_color
+from ..plot_style import PAPER, group_color
 from .base_plot import BasePlot
 
 
@@ -100,7 +100,7 @@ class ViolinPlot(BasePlot):
         for i, group in enumerate(group_order):
             if group not in self._group_values:
                 self.ax.text(i, 0.5, "No data", transform=self.ax.get_xaxis_transform(),
-                             ha="center", va="center", color="#666666", fontsize=9)
+                             ha="center", va="center", color=PAPER.text_secondary, fontsize=9)
                 continue
             values = np.asarray(self._group_values[group])
             color = (colors or {}).get(group) or group_color(order.get(group, i))
@@ -122,20 +122,20 @@ class ViolinPlot(BasePlot):
 
             if strip:
                 jitter = np.random.default_rng(i).uniform(0.12, 0.39, values.size)
-                self.ax.scatter(i + jitter, values, s=16, facecolors=color, edgecolors="#242424",
+                self.ax.scatter(i + jitter, values, s=16, facecolors=color, edgecolors=PAPER.plot_fg,
                                 linewidths=0.35, alpha=0.8, zorder=3)
             if box:
                 self.ax.boxplot(values, positions=[i], widths=0.105, patch_artist=True,
                                 manage_ticks=False, showfliers=not strip, zorder=4,
-                                boxprops={"facecolor": "white", "edgecolor": "#333333", "linewidth": 0.8},
-                                medianprops={"color": "black", "linewidth": 1.4, "visible": median},
-                                whiskerprops={"color": "#333333", "linewidth": 0.8},
+                                boxprops={"facecolor": PAPER.plot_bg, "edgecolor": PAPER.plot_fg, "linewidth": 0.8},
+                                medianprops={"color": PAPER.plot_fg, "linewidth": 1.4, "visible": median},
+                                whiskerprops={"color": PAPER.plot_fg, "linewidth": 0.8},
                                 capprops={"color": color, "linewidth": 1.2},
                                 flierprops={"markersize": 3, "markeredgecolor": edge})
             elif median:
-                self.ax.hlines(np.median(values), i - 0.25, i, color="black", linewidth=1.4, zorder=5)
+                self.ax.hlines(np.median(values), i - 0.25, i, color=PAPER.plot_fg, linewidth=1.4, zorder=5)
             if self.plot_params.get("plot_mean_line", False):
-                self.ax.hlines(np.mean(values), i - 0.25, i + 0.07, color="black",
+                self.ax.hlines(np.mean(values), i - 0.25, i + 0.07, color=PAPER.plot_fg,
                                linestyles="--", linewidth=1, zorder=5)
 
         self.ax.set_xticks(range(len(group_order)), group_order)
@@ -173,9 +173,9 @@ class ViolinPlot(BasePlot):
                     x1, x2 = group_order.index(group_a), group_order.index(group_b)
                     curr_h = h_line + (line_count * step)
                     self.ax.plot([x1, x1, x2, x2], [curr_h, curr_h + step * 0.15, curr_h + step * 0.15, curr_h],
-                        lw=1.2, c="#222222")
+                        lw=1.2, c=PAPER.plot_fg)
                     self.ax.text((x1 + x2) * 0.5, curr_h + step * 0.15, label, ha="center", va="bottom",
-                        color="#222222", fontsize=12)
+                        color=PAPER.plot_fg, fontsize=12)
                     line_count += 1
 
         self.safe_set_lim("set_ylim", self.plot_params.get("ylim"))

@@ -2,11 +2,14 @@ from __future__ import annotations
 from copy import deepcopy
 from math import ceil, pi, sin
 from typing import Any
+import medusa_style as ms
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import (QAbstractItemView, QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
     QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
     QSizePolicy, QSlider, QSpinBox, QVBoxLayout, QWidget)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.validation import Validation
 
 
@@ -37,13 +40,14 @@ class WindowSegmentationDiagram(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = QRectF(self.rect()).adjusted(10, 10, -10, -10)
-        painter.fillRect(rect, QColor("#1F171B"))
+        palette = ms.current_theme()
+        painter.fillRect(rect, QColor(palette.plot_bg))
 
-        text_color = QColor("#F8EEF2")
-        muted_color = QColor("#B8A7AF")
-        border_color = QColor("#3A2931")
-        accent_color = QColor("#E35A82")
-        signal_color = QColor("#9BE7E8")
+        text_color = QColor(palette.plot_fg)
+        muted_color = QColor(palette.text_secondary)
+        border_color = QColor(palette.border)
+        accent_color = QColor(palette.link)
+        signal_color = QColor(palette.accent_secondary)
 
         painter.setPen(QPen(border_color, 1.2))
         painter.drawRoundedRect(rect, 10, 10)
@@ -71,7 +75,7 @@ class WindowSegmentationDiagram(QWidget):
         painter.setPen(QPen(signal_color, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawPath(signal_path)
 
-        painter.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        painter.setFont(QFont(self.font().family(), 11, QFont.Weight.DemiBold))
         painter.setPen(text_color)
         painter.drawText(QRectF(signal_end_x + 14, signal_y - 16, 76, 32), Qt.AlignmentFlag.AlignVCenter, "Signal")
 
@@ -83,7 +87,7 @@ class WindowSegmentationDiagram(QWidget):
         window_fill.setAlpha(34)
         guide_pen = QPen(accent_color, 1.2, Qt.PenStyle.DashLine)
 
-        painter.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+        painter.setFont(QFont(self.font().family(), 9, QFont.Weight.DemiBold))
         for index in self._visible_window_indices(window_count):
             start_x = signal_start_x + index * start_step
             if start_x >= signal_end_x:
@@ -141,7 +145,7 @@ class WindowSegmentationDiagram(QWidget):
             self._draw_arrow_head(painter, QPointF(x2 - 7, y), 1, muted_color)
 
         if width >= label_min_width:
-            painter.setFont(QFont("Segoe UI", 9, QFont.Weight.DemiBold))
+            painter.setFont(QFont(self.font().family(), 9, QFont.Weight.DemiBold))
             painter.setPen(text_color)
             painter.drawText(QRectF(x1 - 80, y + 7, width + 160, 22), Qt.AlignmentFlag.AlignHCenter, label)
 
@@ -256,6 +260,7 @@ class WindowSegmentationWidget(QFrame):
         label.setObjectName("subgroupTitle")
         value_label = QLabel(f"{value} {suffix}" if suffix == "ms" else f"{value}{suffix}")
         value_label.setObjectName("segmentationVisualBadge")
+        value_label.setProperty("chip", True)
         value_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         header.addWidget(label)
         header.addStretch()
@@ -333,15 +338,16 @@ class OnsetSegmentationDiagram(QWidget):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
 
         rect = QRectF(self.rect()).adjusted(10, 10, -10, -10)
-        painter.fillRect(rect, QColor("#1F171B"))
+        palette = ms.current_theme()
+        painter.fillRect(rect, QColor(palette.plot_bg))
 
-        text_color = QColor("#F8EEF2")
-        muted_color = QColor("#B8A7AF")
-        border_color = QColor("#3A2931")
-        signal_color = QColor("#9BE7E8")
-        onset_color = QColor("#FF6B7A")
-        window_color = QColor("#E35A82")
-        baseline_color = QColor("#F6C177")
+        text_color = QColor(palette.plot_fg)
+        muted_color = QColor(palette.text_secondary)
+        border_color = QColor(palette.border)
+        signal_color = QColor(palette.accent_secondary)
+        onset_color = QColor(palette.error)
+        window_color = QColor(palette.link)
+        baseline_color = QColor(palette.warning)
 
         painter.setPen(QPen(border_color, 1.2))
         painter.drawRoundedRect(rect, 10, 10)
@@ -374,7 +380,7 @@ class OnsetSegmentationDiagram(QWidget):
         painter.setPen(QPen(signal_color, 3.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
         painter.drawPath(signal_path)
 
-        painter.setFont(QFont("Segoe UI", 11, QFont.Weight.DemiBold))
+        painter.setFont(QFont(self.font().family(), 11, QFont.Weight.DemiBold))
         painter.setPen(text_color)
         painter.drawText(QRectF(signal_end_x + 14, signal_y - 16, 78, 32), Qt.AlignmentFlag.AlignVCenter, "Signal")
 
@@ -383,10 +389,10 @@ class OnsetSegmentationDiagram(QWidget):
             painter.setPen(QPen(onset_color, 1.3, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(onset_x, onset_y), QPointF(onset_x, baseline_row_y + 45))
             painter.setBrush(onset_color)
-            painter.setPen(QPen(QColor("#1F171B"), 1.6))
+            painter.setPen(QPen(QColor(palette.plot_bg), 1.6))
             painter.drawEllipse(QPointF(onset_x, onset_y), 5.8, 5.8)
             painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Bold))
+            painter.setFont(QFont(self.font().family(), 9, QFont.Weight.Bold))
             painter.setPen(onset_color)
             painter.drawText(QRectF(onset_x - 36, onset_y - 30, 72, 18), Qt.AlignmentFlag.AlignCenter, "onset")
 
@@ -463,10 +469,10 @@ class OnsetSegmentationDiagram(QWidget):
         painter.setPen(QPen(color, 2.0))
         painter.drawPath(self._brace_path(left_x, right_x, y, 22))
 
-        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.Bold))
+        painter.setFont(QFont(self.font().family(), 8, QFont.Weight.Bold))
         painter.setPen(color)
         painter.drawText(QRectF(left_x - 50, y + 27, interval_width + 100, 18), Qt.AlignmentFlag.AlignCenter, title)
-        painter.setFont(QFont("Segoe UI", 7, QFont.Weight.DemiBold))
+        painter.setFont(QFont(self.font().family(), 7, QFont.Weight.DemiBold))
         painter.drawText(QRectF(left_x - 118, y - 32, 110, 18),
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, start_label)
         painter.drawText(QRectF(right_x + 8, y - 32, 118, 18),
@@ -603,6 +609,7 @@ class OnsetSegmentationWidget(QFrame):
             (self.baseline_end_slider, baseline_invalid),
         ):
             control.setProperty("status", "error" if invalid else "ok")
+            control.setProperty("state", "error" if invalid else "")
             control.style().unpolish(control)
             control.style().polish(control)
 
@@ -832,10 +839,7 @@ class EEGSegmentationWidget(QScrollArea):
 
         root.addWidget(events_panel)
 
-        self.status_label = QLabel("Select at least one event.")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus("Select at least one event.")
         root.addWidget(self.status_label)
 
         self.summary_panel = self._panel("Segmentation summary")
@@ -989,7 +993,7 @@ class EEGSegmentationWidget(QScrollArea):
 
     def _panel(self, title: str) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 20, 24, 20)
         heading = QLabel(title)
@@ -2068,7 +2072,6 @@ class EEGSegmentationWidget(QScrollArea):
             add_instant_button = QPushButton("+ Add instant event")
             add_duration_button.setProperty("variant", "secondary")
             add_duration_button.setProperty("role", "segmentation-duration-action")
-            add_instant_button.setProperty("variant", "secondary")
             add_instant_button.setProperty("role", "segmentation-instant-action")
             available_nested_duration = self._available_nested_events(group, "duration")
             available_nested_instant = self._available_nested_events(group, "instant")
@@ -2178,10 +2181,6 @@ class EEGSegmentationWidget(QScrollArea):
         else:
             self.mode_help.setText("Create parent-child relationships using one nested event type across all base events.")
 
-    def _refresh_status_style(self) -> None:
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
-
     def _update_status_label(self, mode: str, duration_events: list[str], instant_events: list[str]) -> None:
         available_duration_events, available_instant_events = self._event_names()
 
@@ -2207,13 +2206,12 @@ class EEGSegmentationWidget(QScrollArea):
             text = "Select at least one event."
             status = "idle"
 
-        self.status_label.setText(text)
-        self.status_label.setProperty("status", status)
-        self._refresh_status_style()
+        self.status_label.set_status(status, text)
 
     def _summary_chip(self, text: str, kind: str, removable: bool = False, on_remove: Any | None = None,
         base: bool = False, compact: bool = False) -> QFrame:
         chip = QFrame()
+        chip.setProperty("chip", True)
         if compact:
             chip.setProperty("compact", "true")
         chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)

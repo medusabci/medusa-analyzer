@@ -82,7 +82,7 @@ class ConverterLoadDataWidget(LoadDataWidget):
         # --- New sections for dataset name and output path ---
 
         self.output_panel = QFrame()
-        self.output_panel.setProperty("role", "surface-panel")
+        self.output_panel.setProperty("panel", True)
         output_layout = QHBoxLayout(self.output_panel)
         output_layout.setContentsMargins(24, 20, 24, 20)
 
@@ -99,7 +99,7 @@ class ConverterLoadDataWidget(LoadDataWidget):
         output_layout.addWidget(QLabel("Output path:"))
         self.output_path_display = QLineEdit()
         self.output_path_display.setReadOnly(True)
-        self.output_path_display.setStyleSheet("border: none; background-color: transparent;")
+        self.output_path_display.setProperty("role", "output-path")
         self.base_path = ""
         output_layout.addWidget(self.output_path_display)
         self.select_path_button = QPushButton("...")
@@ -161,9 +161,7 @@ class ConverterLoadDataWidget(LoadDataWidget):
         self.state["completion_status"] = "incompleted"
 
         total_files = len(found_files)
-        self.status_label.setText(f"Other database mapping ready: {total_files} record(s) found.")
-        self.status_label.setProperty("status", "ready")
-        self._refresh_status_style()
+        self.status_label.set_status("ready", f"Other database mapping ready: {total_files} record(s) found.")
         self._show_metadata(summary)
         self.changed.emit()
 

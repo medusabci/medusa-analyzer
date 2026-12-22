@@ -7,6 +7,8 @@ from PySide6.QtCore import Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QColorDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.validation import Validation
 from ..plot_style import group_color as default_group_color
 
@@ -56,7 +58,7 @@ class PlotGroupDefinitionWidget(QScrollArea):
     def _build_controls_panel(self) -> QFrame:
         """Panel para elegir el número de grupos"""
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QHBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(14)
@@ -76,7 +78,7 @@ class PlotGroupDefinitionWidget(QScrollArea):
     def _build_groups_panel(self) -> QFrame:
         """Construye el panel donde aparecerán los grupos."""
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(12)
@@ -90,10 +92,7 @@ class PlotGroupDefinitionWidget(QScrollArea):
         self.groups_grid.setVerticalSpacing(12)
         layout.addLayout(self.groups_grid)
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus()
         layout.addWidget(self.status_label)
 
         return panel
@@ -141,6 +140,7 @@ class PlotGroupDefinitionWidget(QScrollArea):
     def _create_group_chip(self, group_id: str, group_name: str, group_color: str) -> QFrame:
         chip = QFrame()
         chip.setProperty("role", "group-definition-chip")
+        chip.setProperty("chip", True)
         chip.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
 
         layout = QHBoxLayout(chip)
@@ -150,7 +150,7 @@ class PlotGroupDefinitionWidget(QScrollArea):
         swatch = QFrame() # circulito/cuadradito de color
         swatch.setProperty("role", "group-color-swatch")
         swatch.setFixedSize(22, 22)
-        swatch.setStyleSheet(f"background: {group_color}; border-radius: 11px;")
+        swatch.setStyleSheet(f"background: {group_color};")
 
         name_input = QLineEdit() # campo editable de nombre
         name_input.setText(group_name)
@@ -184,7 +184,7 @@ class PlotGroupDefinitionWidget(QScrollArea):
         color = selected_color.name().upper() # convertimos el color a hexadecimal
         row["color"] = color
         row["color_button"].setText(color) # texto del botón
-        row["swatch"].setStyleSheet(f"background: {color}; border-radius: 11px;") # círculo visual
+        row["swatch"].setStyleSheet(f"background: {color};") # círculo visual
         self._sync() # sincronizamos para guardar en state
 
     def _sync(self, *_: Any, emit_changed: bool = True) -> None:
@@ -218,13 +218,9 @@ class PlotGroupDefinitionWidget(QScrollArea):
 
     def _update_status_label(self) -> None:
         if self.validation_errors: # formato error
-            self.status_label.setText(self.validation_errors[0])
-            self.status_label.setProperty("status", "error")
+            self.status_label.set_status("error", self.validation_errors[0])
         else: # formato OK
-            self.status_label.setText(f"{len(self._stored_groups())} group(s) configured.")
-            self.status_label.setProperty("status", "ready")
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
+            self.status_label.set_status("ready", f"{len(self._stored_groups())} group(s) configured.")
 
     def _stored_groups(self) -> dict[str, dict[str, Any]]:
         groups = self.state.get("groups")

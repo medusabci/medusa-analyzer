@@ -52,10 +52,11 @@ from collections.abc import Callable, MutableSequence, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+import medusa_style as ms
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
 from PySide6.QtGui import QDrag, QDragEnterEvent, QDragMoveEvent, QDropEvent, QMouseEvent
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFrame, QGridLayout,
-    QLabel, QLineEdit, QSpinBox, QVBoxLayout, QWidget)
+    QLabel, QLineEdit, QSpinBox, QToolButton, QVBoxLayout, QWidget)
 
 
 # Tipos de celda soportados por la tabla
@@ -163,7 +164,7 @@ class EditableTable(QFrame):
         root.addWidget(self.rows_container)
 
         self.error_label = QLabel()
-        self.error_label.setProperty("role", "error")
+        self.error_label.setProperty("state", "error")
         self.error_label.setWordWrap(True)
         self.error_label.hide()
         root.addWidget(self.error_label)
@@ -293,13 +294,15 @@ class EditableTable(QFrame):
         offset = 1 if self.reorderable else 0
 
         if self.reorderable:
-            handle = QLabel("☰")
+            handle = QToolButton()
+            handle.setIcon(ms.qt.icon("unfold_more", color="text_secondary"))
+            handle.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            handle.setAccessibleName("Drag to reorder")
             handle.setFixedWidth(22)
-            handle.setAlignment(Qt.AlignmentFlag.AlignCenter)
             handle.setCursor(Qt.CursorShape.OpenHandCursor)
             handle.setProperty("role", "table-drag-handle")
 
-            # El QLabel es solo visual: el drag lo gestiona la fila completa.
+            # El icono es solo visual. La fila completa gestiona el arrastre.
             handle.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
 
             row_layout.addWidget(handle, 0, 0)

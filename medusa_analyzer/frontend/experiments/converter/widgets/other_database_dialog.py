@@ -8,6 +8,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QGridLayout, QHBoxL
     QLabel, QLayout, QLineEdit, QMenu, QMessageBox, QPushButton, QScrollArea, QSizePolicy, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget)
 
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.backend.converter.other_database import (BIDS_ENTITY_ORDER, ConversionContext,
     SUPPORTED_EXTENSIONS, apply_other_database_mapping, preview_other_database_mapping, scan_other_database)
 from medusa_analyzer.frontend.window_theme import apply_windows_title_bar_theme
@@ -148,7 +149,7 @@ class OtherDatabaseMappingDialog(QDialog):
         self.cancel_button.setProperty("variant", "ghost")
         self.cancel_button.clicked.connect(self.reject)
         self.apply_button = QPushButton("Use Mapping")
-        self.apply_button.setProperty("variant", "primary")
+        self.apply_button.setProperty("accent", True)
         self.apply_button.setEnabled(False)
         self.apply_button.clicked.connect(self._accept_mapping)
         actions.addStretch()
@@ -172,7 +173,7 @@ class OtherDatabaseMappingDialog(QDialog):
 
     def _build_source_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QGridLayout(panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setHorizontalSpacing(12)
@@ -205,7 +206,7 @@ class OtherDatabaseMappingDialog(QDialog):
 
     def _build_inspect_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QGridLayout(panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setHorizontalSpacing(14)
@@ -241,7 +242,7 @@ class OtherDatabaseMappingDialog(QDialog):
 
     def _build_mapping_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
@@ -267,6 +268,7 @@ class OtherDatabaseMappingDialog(QDialog):
             entity_label.setObjectName("mappingEntityName")
             required_label = QLabel("Required" if entity in required_entities else "Optional")
             required_label.setProperty("role", "entity-badge")
+            required_label.setProperty("chip", True)
             required_label.setProperty("required", "true" if entity in required_entities else "false")
 
             chip_area = QWidget()
@@ -292,7 +294,7 @@ class OtherDatabaseMappingDialog(QDialog):
 
     def _build_preview_panel(self) -> QFrame:
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(18, 16, 18, 16)
         layout.setSpacing(10)
@@ -307,10 +309,7 @@ class OtherDatabaseMappingDialog(QDialog):
         top.addStretch()
         top.addWidget(validate_button)
 
-        self.validation_status = QLabel("Map the required entities to preview BIDS names.")
-        self.validation_status.setObjectName("selectionStatus")
-        self.validation_status.setProperty("status", "idle")
-        self.validation_status.setWordWrap(True)
+        self.validation_status = SelectionStatus("Map the required entities to preview BIDS names.")
 
         self.conversion_summary = self._build_conversion_summary()
 
@@ -587,6 +586,7 @@ class OtherDatabaseMappingDialog(QDialog):
     def _build_token_chip(self, token: dict[str, Any]) -> QFrame:
         chip = QFrame()
         chip.setProperty("role", "mapping-token-chip")
+        chip.setProperty("chip", True)
         chip.setProperty("custom", "true" if token.get("custom") else "false")
         chip.setProperty("assigned", "true" if self._assigned_entity_for_token(token["id"]) else "false")
         chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
@@ -648,6 +648,7 @@ class OtherDatabaseMappingDialog(QDialog):
     def _build_assignment_chip(self, entity: str, token: dict[str, Any]) -> QFrame:
         chip = QFrame()
         chip.setProperty("role", "mapping-assignment-chip")
+        chip.setProperty("chip", True)
         chip.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
         chip.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         chip.setToolTip(f"Assigned to {entity}. Use x to remove this assignment.")
@@ -776,10 +777,7 @@ class OtherDatabaseMappingDialog(QDialog):
                 widget.setParent(None)
 
     def _set_validation_status(self, text: str, status: str) -> None:
-        self.validation_status.setText(text)
-        self.validation_status.setProperty("status", status)
-        self.validation_status.style().unpolish(self.validation_status)
-        self.validation_status.style().polish(self.validation_status)
+        self.validation_status.set_status(status, text)
 
     def _accept_mapping(self) -> None:
         self._refresh_preview()

@@ -1,7 +1,7 @@
 import numpy as np
 from matplotlib.colors import to_rgb, to_rgba
 
-from ..plot_style import GROUP_MARKERS, group_color
+from ..plot_style import PAPER, GROUP_MARKERS, group_color
 from .base_plot import BasePlot, PreparedPlotData
 
 
@@ -38,11 +38,11 @@ class GraphComparisonPlot(BasePlot):
                 if self.plot_params.get("show_points", True):
                     jitter = np.random.default_rng(i).uniform(-0.3, 0.3, len(values))
                     self.ax.scatter(x + width * jitter, values, s=12, color=color,
-                                    edgecolors="#333333", linewidths=0.3, alpha=0.6, zorder=2)
+                                    edgecolors=PAPER.plot_fg, linewidths=0.3, alpha=0.6, zorder=2)
                 low, median, high = np.percentile(values, [25, 50, 75])
-                self.ax.vlines(x, low, high, color="#333333", linewidth=1.3, zorder=3)
+                self.ax.vlines(x, low, high, color=PAPER.plot_fg, linewidth=1.3, zorder=3)
                 self.ax.plot(x, median, marker=GROUP_MARKERS[i % len(GROUP_MARKERS)],
-                             markersize=6, markeredgewidth=0.7, markeredgecolor="#222222",
+                             markersize=6, markeredgewidth=0.7, markeredgecolor=PAPER.plot_fg,
                              markerfacecolor=color, linestyle="none", zorder=4,
                              label=group.name if key not in labelled else None)
                 labelled.add(key)

@@ -33,6 +33,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
+from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
 from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
 from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
@@ -111,10 +113,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         splitter.setStretchFactor(1, 2)
         splitter.setSizes([360, 720])
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus()
         root.addWidget(self.status_label)
 
         self.overlay = ProgressOverlay(self, show_log=False)
@@ -128,7 +127,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         control_scroll.setFrameShape(QFrame.Shape.NoFrame)
 
         control_panel = QFrame()
-        control_panel.setProperty("role", "surface-panel")
+        control_panel.setProperty("panel", True)
         control_layout = QVBoxLayout(control_panel)
         control_layout.setContentsMargins(20, 18, 20, 18)
         control_layout.setSpacing(12)
@@ -227,7 +226,7 @@ class PlotERPVisualizationWidget(QScrollArea):
 
     def _build_figure_panel(self) -> QFrame:
         figure_panel = QFrame()
-        figure_panel.setProperty("role", "plot-preview-panel")
+        figure_panel.setProperty("panel", True)
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
 
@@ -235,7 +234,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         figure_title = QLabel("Figure")
         figure_title.setObjectName("panelTitle")
         export_button = QPushButton("Export")
-        export_button.setProperty("variant", "primary")
+        export_button.setProperty("accent", True)
         export_button.setProperty("role", "plot-export-button")
         export_button.clicked.connect(self._export_figure)
         figure_header.addWidget(figure_title)
@@ -243,15 +242,12 @@ class PlotERPVisualizationWidget(QScrollArea):
         figure_header.addWidget(export_button)
         figure_layout.addLayout(figure_header)
 
-        self.figure = Figure(figsize=(8, 5), dpi=100)
+        self.figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setMinimumHeight(420)
         figure_layout.addWidget(self.canvas, 1)
 
-        self.export_status = QLabel("")
-        self.export_status.setObjectName("selectionStatus")
-        self.export_status.setProperty("status", "idle")
-        self.export_status.setWordWrap(True)
+        self.export_status = SelectionStatus()
         figure_layout.addWidget(self.export_status)
         return figure_panel
 
@@ -483,6 +479,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         self._draw_plot(plot_id, band_id, selected_channels, visualization, request_id=request_id)
         self.canvas.draw_idle()
 
+    @publication_style()
     def _draw_plot(self, plot_id: str, band_id: str, selected_channels: list[int],
         visualization: dict[str, Any], prepared_data=None, request_id: int | None = None,
         cache_key: tuple[Any, ...] | None = None) -> None:
@@ -543,7 +540,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         ax.set_ylabel(str(visualization.get("y_label") or ""), fontsize=int(visualization.get("font_size", 10)),
             fontweight=str(visualization.get("font_weight", "normal")))
         ax.text(0.5, 0.5, message, transform=ax.transAxes, ha="center", va="center",
-            color="#756F77", fontsize=12, wrap=True)
+            color=PAPER.text_secondary, fontsize=12, wrap=True)
         ax.grid(True, linestyle="--", alpha=0.3)
 
     def _update_status(self, plot_id: str, band_id: str, selected_channels: list[int]) -> None:
@@ -555,10 +552,7 @@ class PlotERPVisualizationWidget(QScrollArea):
             text, status = "Select at least one channel before plotting.", "error"
         else:
             text, status = "ERP plot ready.", "ready"
-        self.status_label.setText(text)
-        self.status_label.setProperty("status", status)
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
+        self.status_label.set_status(status, text)
 
     def _plot_info(self) -> dict[str, Any] | None:
         plot_id = str(self.plot_combo.currentData() or "")
@@ -675,6 +669,7 @@ class PlotERPVisualizationWidget(QScrollArea):
             cache_key=cache_key if isinstance(cache_key, tuple) else None)
         self.canvas.draw_idle()
 
+    @publication_style()
     def _plot_data_failed(self, error: str, request_id: int, visualization: dict[str, Any]) -> None:
         if request_id != self._active_plot_request_id:
             return
@@ -807,10 +802,7 @@ class PlotERPVisualizationWidget(QScrollArea):
 
         path_text = path_input.text().strip()
         if not path_text:
-            self.export_status.setText("Select an export path.")
-            self.export_status.setProperty("status", "error")
-            self.export_status.style().unpolish(self.export_status)
-            self.export_status.style().polish(self.export_status)
+            self.export_status.set_status("error", "Select an export path.")
             return
 
         try:
@@ -819,14 +811,9 @@ class PlotERPVisualizationWidget(QScrollArea):
             self.figure.savefig(path_text, dpi=dpi_spin.value())
             self.last_export = {"width": width_spin.value(), "height": height_spin.value(),
                 "dpi": dpi_spin.value(), "path": path_text}
-            self.export_status.setText(f"Saved to {path_text}")
-            self.export_status.setProperty("status", "ready")
+            self.export_status.set_status("ready", f"Saved to {path_text}")
         except Exception as error:
-            self.export_status.setText(str(error))
-            self.export_status.setProperty("status", "error")
-
-        self.export_status.style().unpolish(self.export_status)
-        self.export_status.style().polish(self.export_status)
+            self.export_status.set_status("error", str(error))
 
     def on_step_activated(self) -> None:
         self._data_index = None

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..plot_style import PAPER
 from .base_plot import BasePlot
 from .epoch_data import PreparedEpochData
 
@@ -76,7 +77,7 @@ class ERPPlot(BasePlot):
                 self.ax.fill_between(self._time_vector, mean - ci, mean + ci, color=color, alpha=0.25)
 
         if self._time_vector[0] <= 0 <= self._time_vector[-1]:
-            self.ax.axvline(0, color="gray", linestyle="--", linewidth=1, alpha=0.8)
+            self.ax.axvline(0, color=PAPER.text_secondary, linestyle="--", linewidth=1, alpha=0.8)
 
         self.ax.legend(frameon=False)
         self.safe_set_lim("set_xlim", self.plot_params.get("xlim"))

@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+import medusa_style as ms
 from PySide6.QtCore import QPointF, Property, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QFrame
@@ -23,12 +24,13 @@ class LinePlot(QFrame):
         super().__init__()
         self.setProperty("role", "plot")
         self.setMinimumHeight(225)
-        self._plot_background_color = QColor("#FBFAF8")
-        self._grid_color = QColor("#E5DFDD")
-        self._axis_line_color = QColor("#B8B0B4")
-        self._axis_text_color = QColor("#756F77")
-        self._response_line_color = QColor("#0E7C86")
-        self._empty_message_color = QColor("#756F77")
+        palette = ms.current_theme()
+        self._plot_background_color = QColor(palette.plot_bg)
+        self._grid_color = QColor(palette.grid)
+        self._axis_line_color = QColor(palette.border_strong)
+        self._axis_text_color = QColor(palette.plot_fg)
+        self._response_line_color = QColor(palette.accent_primary)
+        self._empty_message_color = QColor(palette.plot_fg)
         self.series: PlotSeries | None = None # Guarda la serie genérica
         self.empty_message = empty_message # Guarda mensaje vacío si no hay gráfica
         self.x_axis_label = x_axis_label
@@ -138,7 +140,7 @@ class LinePlot(QFrame):
         painter.drawLine(plot.left(), plot.bottom(), plot.right(), plot.bottom())
 
         axis_font = QFont(painter.font())
-        axis_font.setPointSizeF(max(7.0, axis_font.pointSizeF() - 1.0))
+        axis_font.setPixelSize(ms.current_style().ui_size_caption)
         painter.setFont(axis_font)
         painter.setPen(self._axis_text_color)
         if self.top_axis_label:

@@ -5,6 +5,11 @@ El ordenador destino no necesita Python, PyCharm ni instalar dependencias.
 
 ## Crear el ejecutable
 
+Mientras la versión de desarrollo de MEDUSA Style se distribuye localmente,
+instala primero [MEDUSA Style en `.venv`](medusa_style.md#instalación-en-desarrollo)
+desde el repositorio actualizado o desde su wheel. PyInstaller incluye sus
+recursos en la aplicación.
+
 Desde la raiz del proyecto:
 
 ```powershell

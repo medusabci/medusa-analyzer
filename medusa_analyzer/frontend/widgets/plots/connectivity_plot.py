@@ -7,6 +7,7 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.collections import LineCollection
 from matplotlib.colors import Normalize
 
+from ..plot_style import PAPER
 from .base_plot import BasePlot, _channel_names, _nanmean_axis, _prepare_grouped_plot_data
 
 
@@ -67,7 +68,7 @@ class ConnectivityPlot(BasePlot):
         if count > 1 and self.view == "connectivity_heatmap":
             side = min(fig.get_figwidth() / cols, fig.get_figheight() / rows)
             self.font = min(self.font, max(4, side * 57 / len(self.labels)))
-        self.inks = np.where(self.active, "#182535", "#aaaaaa")
+        self.inks = np.where(self.active, PAPER.plot_fg, "#aaaaaa")
         render = {"connectivity_heatmap": self._heatmap, "connectivity_circle": self._circle,
                   "connectivity_scalp": self._scalp}[self.view]
         axes = []
@@ -77,7 +78,7 @@ class ConnectivityPlot(BasePlot):
             if matrix is None:
                 self.ax.set_axis_off()
                 self.ax.set_box_aspect(1)
-                self.ax.text(.5, .5, "No data", ha="center", va="center", color="#666666")
+                self.ax.text(.5, .5, "No data", ha="center", va="center", color=PAPER.text_secondary)
             else:
                 render(matrix)
                 if self.view == "connectivity_heatmap":
@@ -113,7 +114,7 @@ class ConnectivityPlot(BasePlot):
         t = np.linspace(0, 1, 40)[:, None]
         curves = (1 - t)**2 * xy[i, None] + t**2 * xy[j, None]
         ax.add_collection(LineCollection(curves, colors=self.scale.to_rgba(matrix[i, j]), linewidths=1.5))
-        ax.scatter(*xy.T, c=self.inks, edgecolors="white", zorder=3)
+        ax.scatter(*xy.T, c=self.inks, edgecolors=PAPER.plot_bg, zorder=3)
         for (x, y), label, ink, angle in zip(xy, self.labels, self.inks, theta):
             ax.text(1.06*x, 1.06*y, label, color=ink, fontsize=self.font, va="center",
                     ha="left" if x >= 0 else "right", rotation_mode="anchor",
@@ -132,7 +133,8 @@ class ConnectivityPlot(BasePlot):
             missing = ", ".join(np.asarray(self.labels)[~located])
             raise ValueError(f"No scalp coordinates for {missing}. Use the circular view or heatmap.")
         plot = KernelConnectivity(channels, self.ax, threshold=0, cmap=self.scale.cmap,
-                                  clim=self.scale.get_clim(), show_labels=True, label_fontsize=self.font)
+                                  clim=self.scale.get_clim(), show_labels=True, label_fontsize=self.font,
+                                  head_color=PAPER.plot_fg, sensor_edge_color=PAPER.plot_bg)
         plot.set_data(matrix)
         plot.artists["edges"].set_linewidth(1.5)
         plot.artists["sensors"].set_facecolors(self.inks)

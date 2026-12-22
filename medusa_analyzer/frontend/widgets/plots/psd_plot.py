@@ -3,6 +3,7 @@ from __future__ import annotations
 import numpy as np
 import scipy.io
 
+from ..plot_style import PAPER
 from .base_plot import BasePlot
 
 
@@ -196,8 +197,8 @@ class PSDPlot(BasePlot):
                 self.tabs_widget.controller.stats_report(current_tab, is_continuous=True)
 
             p_vals = current_tab.statistics["statistical_results"]
-            self.ax.fill_between(self._freqs, 0, 1, where=(p_vals < 0.05), facecolor="gray",
-                edgecolor="black", linewidth=1.5, alpha=0.1, transform=self.ax.get_xaxis_transform(),
+            self.ax.fill_between(self._freqs, 0, 1, where=(p_vals < 0.05), facecolor=PAPER.text_secondary,
+                edgecolor=PAPER.plot_fg, linewidth=1.5, alpha=0.1, transform=self.ax.get_xaxis_transform(),
                 zorder=0, label="p < 0.05")
 
         # Limites y estilo desde BasePlot

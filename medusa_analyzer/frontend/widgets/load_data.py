@@ -8,6 +8,8 @@ from typing import Any
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QListWidget,
     QMessageBox, QPushButton, QScrollArea, QVBoxLayout, QWidget)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
 
@@ -103,7 +105,7 @@ class LoadDataWidget(QScrollArea):
         root.addSpacing(18)
 
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
 
@@ -121,17 +123,14 @@ class LoadDataWidget(QScrollArea):
         self.files.setMinimumHeight(125)
         self.files.setProperty("role", "file-list")
 
-        self.status_label = QLabel("Choose one or more recordings to load their metadata.")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus("Choose one or more recordings to load their metadata.")
         layout.addLayout(button_layout)
         layout.addWidget(self.files)
         layout.addWidget(self.status_label)
         root.addWidget(panel)
 
         self.metadata_panel = QFrame()
-        self.metadata_panel.setProperty("role", "surface-panel")
+        self.metadata_panel.setProperty("panel", True)
         self.metadata_layout = QGridLayout(self.metadata_panel)
         self.metadata_layout.setContentsMargins(24, 20, 24, 20)
         root.addWidget(self.metadata_panel)
@@ -169,7 +168,7 @@ class LoadDataWidget(QScrollArea):
         self.files.clear() # limpia la lista visual de ficheros mostrados antes
         self.files.addItems(action.display_names(selection)) # metemos los nombres de los que el usuario acaba de seleccionar
         status_text = action.status_text(selection) if callable(action.status_text) else action.status_text
-        self.status_label.setText(status_text)
+        self.status_label.set_status("idle", status_text)
 
         self._clear_loaded_state() # Borramos del state lo cargado anteriormente
         # Guardamos la selección anterior para usarla luego en _loaded, por ejemplo para contar
@@ -177,8 +176,6 @@ class LoadDataWidget(QScrollArea):
         self._selected_source = selection
         worker_call = action.build_call(selection) # definimos la función, args y kwargs del worker
         self.metadata_panel.hide() # ocultamos panel mientras se procesa la nueva carga
-        self.status_label.setProperty("status", "idle")
-        self._refresh_status_style()
         self.changed.emit()
         self._set_action_buttons_enabled(False) # desactivamos botones
         # Mostramos el overlay del progreso son la función y argumentos preparados en worker_call
@@ -234,9 +231,7 @@ class LoadDataWidget(QScrollArea):
         self.state.pop("loader_results", None)
         self.state["metadata"] = metadata
 
-        self.status_label.setText("Data loaded successfully.")
-        self.status_label.setProperty("status", "ready")
-        self._refresh_status_style()
+        self.status_label.set_status("ready", "Data loaded successfully.")
         self._show_metadata(metadata)
         self.changed.emit()
 
@@ -245,20 +240,13 @@ class LoadDataWidget(QScrollArea):
         message = error.splitlines()[0] or "Unknown error while loading data."
         self._clear_loaded_state()
         self.overlay.hide()
-        self.status_label.setText(message)
-        self.status_label.setProperty("status", "error")
-        self._refresh_status_style()
+        self.status_label.set_status("error", message)
         QMessageBox.critical(self.window(), "Error loading data", message)
 
     def _finished_loading(self) -> None:
         """Se ejecuta al final, tanto si hubo exito como error."""
         self.overlay.close_button.show()
         self._set_action_buttons_enabled(True)
-
-    def _refresh_status_style(self) -> None:
-        """Fuerza a Qt a recalcular el estilo de la label (propiedades dinamicas)."""
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
 
     def _show_metadata(self, metadata: dict[str, Any]) -> None:
         """Pinta en el panel cualquier diccionario plano de metadatos."""

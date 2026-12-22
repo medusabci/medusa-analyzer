@@ -3,11 +3,14 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+import medusa_style as ms
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QPainter
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit,
                                QMenu, QScrollArea, QStyledItemDelegate, QStyleOptionViewItem, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
+
+from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.validation import Validation
 
 _target_titles = {"subjects": "Subjects", "recordings": "Files"}
@@ -85,18 +88,10 @@ def _group_text_brush(group: dict[str, Any] | None) -> QBrush:
     if not color.isValid():
         return QBrush()
 
-    luminance = _relative_luminance(color)
-    return QBrush(QColor("#1F171B" if luminance > 0.179 else "#FFF7FA"))
-
-
-def _relative_luminance(color: QColor) -> float:
-    channels = []
-    for component in (color.redF(), color.greenF(), color.blueF()):
-        if component <= 0.03928:
-            channels.append(component / 12.92)
-        else:
-            channels.append(((component + 0.055) / 1.055) ** 2.4)
-    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2]
+    # Group fills are user-defined and survive theme switches.
+    inks = (ms.LIGHT.text_primary, ms.DARK.text_primary)
+    ink = max(inks, key=lambda value: ms.palette.contrast_ratio(value, color.name()))
+    return QBrush(QColor(ink))
 
 
 def _set_table_row_background(table: QTableWidget, row: int, background: QBrush,
@@ -161,7 +156,7 @@ class PlotGroupAssignmentWidget(QScrollArea):
     def _build_assignment_panel(self) -> QFrame:
         # Bloque de asignación
         panel = QFrame()
-        panel.setProperty("role", "surface-panel")
+        panel.setProperty("panel", True)
         layout = QVBoxLayout(panel)
         layout.setContentsMargins(24, 22, 24, 22)
         layout.setSpacing(12)
@@ -203,10 +198,7 @@ class PlotGroupAssignmentWidget(QScrollArea):
         self.instruction_label.setWordWrap(True)
         layout.addWidget(self.instruction_label)
 
-        self.status_label = QLabel("")
-        self.status_label.setObjectName("selectionStatus")
-        self.status_label.setProperty("status", "idle")
-        self.status_label.setWordWrap(True)
+        self.status_label = SelectionStatus()
         layout.addWidget(self.status_label)
         return panel
 
@@ -322,18 +314,16 @@ class PlotGroupAssignmentWidget(QScrollArea):
         """Crea una chip coloreada con el contador de elementos asignados."""
         chip = QFrame()
         chip.setProperty("role", "group-assignment-summary-chip")
-
-        color = QColor(str(group.get("group_color") or ""))
-        if not color.isValid():
-            color = QColor("#3E3036")
-        text_color = _group_text_brush({"group_color": color.name()}).color().name()
-        border_color = color.darker(120).name()
-        chip.setStyleSheet(f"background: {color.name()}; border: 1px solid {border_color}; border-radius: 7px;")
+        chip.setProperty("chip", True)
 
         layout = QHBoxLayout(chip)
         layout.setContentsMargins(12, 8, 12, 8)
         label = QLabel(f"{group.get('group_name') or 'Group'}: {assigned_count} {item_name}(s)")
-        label.setStyleSheet(f"color: {text_color}; font-weight: 700;")
+        color = QColor(str(group.get("group_color") or ""))
+        if color.isValid():
+            chip.setStyleSheet(f'QFrame[chip="true"] {{ background: {color.name()}; '
+                               f'border-color: {color.darker(120).name()}; }}')
+            label.setStyleSheet(f"color: {_group_text_brush(group).color().name()};")
         layout.addWidget(label)
         return chip
 
@@ -396,13 +386,9 @@ class PlotGroupAssignmentWidget(QScrollArea):
 
     def _update_status_label(self) -> None:
         if self.validation_errors:
-            self.status_label.setText(self.validation_errors[0])
-            self.status_label.setProperty("status", "error")
+            self.status_label.set_status("error", self.validation_errors[0])
         else:
-            self.status_label.setText(f"All {_target_item_names[self.current_target]}s assigned.")
-            self.status_label.setProperty("status", "ready")
-        self.status_label.style().unpolish(self.status_label)
-        self.status_label.style().polish(self.status_label)
+            self.status_label.set_status("ready", f"All {_target_item_names[self.current_target]}s assigned.")
 
     def _stored_assignment_for_target(self, target: str) -> dict[str, str]:
         """Función para recuperar asignaciones antiguas."""
