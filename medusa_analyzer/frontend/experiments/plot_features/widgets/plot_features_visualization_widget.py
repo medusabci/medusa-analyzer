@@ -7,11 +7,13 @@ from dataclasses import dataclass
 from threading import Event
 from typing import Any
 
+import medusa_style as ms
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer, Signal
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QCheckBox, QComboBox,
-    QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+    QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTabWidget, QVBoxLayout,
     QWidget)
 
@@ -23,6 +25,8 @@ from medusa_analyzer.frontend.widgets.plot_workflow.export_dialog import add_fig
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import (BasePlot, ConnectivityPlot, GraphComparisonPlot,
     PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot)
+
+from .group_comparison_dialog import GroupComparisonDialog
 
 
 _FULL_NETWORK_FEATURES = {"aec", "pli", "plv", "wpli"}
@@ -281,9 +285,12 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         figure_panel.setProperty("panel", True)
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
+        report_action = QAction(ms.qt.icon("science"), "Report stats", page)
+        report_action.setEnabled(False)
+        report_action.triggered.connect(lambda _checked=False: self._report_feature_statistics(feature_id))
         export_button, export_status = add_figure_header(
             figure_layout, lambda: self._export_feature_figure(feature_id),
-            lambda: self._rebuild_dynamic_controls(feature_id, reset=True))
+            lambda: self._rebuild_dynamic_controls(feature_id, reset=True), extra_actions=(report_action,))
         figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         canvas = FigureCanvas(figure)
         canvas.setMinimumHeight(420)
@@ -316,6 +323,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "export_status": export_status,
             "export_button": export_button,
             "last_export": {},
+            "report_action": report_action,
+            "report_data": None,
         }
 
         stored = self.state.get("plot_feature_configs", {}).get(feature_id, {})
@@ -575,6 +584,11 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         if self._refreshing:
             return
         feature_id = self._current_feature_id()
+        if feature_id is not None:
+            tab = self.feature_tabs[feature_id]
+            plot_id = self.state["plot_feature_configs"][feature_id]["plot_type"]
+            tab["report_data"] = None
+            tab["report_action"].setEnabled(bool(plot_id) and plot_id != "violin")
         if self._plot_job is not None and self._plot_job.feature_id == feature_id:
             # A style edit or a connectivity mask can reuse an ongoing read.
             try:
@@ -729,6 +743,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             figure.tight_layout()
         tab["canvas"].draw_idle()
         tab["export_button"].setEnabled(error is None)
+        plot_id = config["plot_type"]
+        tab["report_data"] = data["y"] if plot_id == "violin" and error is None else None
+        tab["report_action"].setEnabled(bool(plot_id) and (plot_id != "violin" or tab["report_data"] is not None))
 
     def _draw_feature_plot(self, ax, config, data):
         """Draw prepared data on the Qt thread. No file reads or group reductions here."""
@@ -806,6 +823,19 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             return
         filename = f"{self._feature_title(feature_id).replace(' ', '_').lower()}.png"
         export_plot(self, tab["figure"], filename, tab["last_export"], tab["export_status"])
+
+    def _report_feature_statistics(self, feature_id: str) -> None:
+        """Open statistics for the currently drawn violin, or explain unsupported plots."""
+        if feature_id != self._current_feature_id():
+            return
+        tab = self.feature_tabs[feature_id]
+        plot_id = tab["plot_combo"].currentData()
+        if plot_id != "violin":
+            QMessageBox.information(self, "Report stats", "Statistics are unavailable for this plot type.")
+        elif tab["report_data"] is not None:
+            dialog = GroupComparisonDialog(tab["page"], tab["report_data"],
+                                           derivatives_path=self.state.get("derivatives_path") or None)
+            dialog.open()
 
     def _available_plots_for_feature(self, feature_id: str) -> list[dict[str, Any]]:
         config_data = self.state.get("plot_features_config")

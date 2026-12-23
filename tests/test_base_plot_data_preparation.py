@@ -8,6 +8,7 @@ import numpy as np
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
+from medusa_analyzer.backend.experiments.group_comparison import analyze_plot_statistics, prepare_plot_statistics
 from medusa_analyzer.frontend.widgets.plots import BasePlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
 from medusa_analyzer.frontend.widgets.plots import base_plot
 from medusa_analyzer.frontend.widgets.plots.array_cache import ArrayCache
@@ -220,6 +221,9 @@ class BasePlotDataPreparationTests(unittest.TestCase):
             _write_param(derivatives, "sub-01", "ses-02", "mean", "alpha", [[5.0, 7.0]])
             _write_param(derivatives, "sub-02", "ses-01", "mean", "alpha", [[9.0, 11.0]])
             _write_param(derivatives, "sub-02", "ses-02", "mean", "alpha", [[13.0, 15.0]])
+            _write_param(derivatives, "sub-03", "ses-01", "mean", "alpha", [[17.0, 19.0]])
+            _write_param(derivatives, "sub-03", "ses-02", "mean", "alpha", [[21.0, 23.0]])
+            _write_param(derivatives, "sub-04", "ses-01", "mean", "alpha", [[25.0, 27.0]])
 
             state = _base_state(derivatives, "between")
             state["plot_selected_recordings"] = [rec_1, rec_2]
@@ -230,6 +234,7 @@ class BasePlotDataPreparationTests(unittest.TestCase):
                     "subjects": ["sub-01", "sub-02"],
                     "files": [],
                 },
+                "group_2": {"group_name": "Group B", "subjects": ["sub-03", "sub-04"], "files": []},
             }
 
             prepared = BasePlot.prepare_grouped_plot_data(state, "mean", "alpha", [0, 1])
@@ -238,6 +243,9 @@ class BasePlotDataPreparationTests(unittest.TestCase):
             self.assertEqual(prepared.observation_unit, "subject")
             self.assertEqual([observation.id for observation in observations], ["sub-01", "sub-02"])
             np.testing.assert_allclose([float(observation.values) for observation in observations], [4.0, 12.0])
+            preview = prepare_plot_statistics(prepared)
+            self.assertEqual([group.values for group in preview.groups], [(4.0, 12.0), (20.0, 26.0)])
+            self.assertAlmostEqual(analyze_plot_statistics(preview, "means").primary.effect, 15.0)
 
     def test_prepared_data_is_consumed_by_violin_scatter_and_psd_with_group_colors(self):
         with TemporaryDirectory() as tmp_dir:

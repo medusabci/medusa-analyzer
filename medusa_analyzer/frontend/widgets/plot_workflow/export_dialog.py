@@ -8,6 +8,7 @@ import medusa_style as ms
 from matplotlib.figure import Figure
 from medusa.widgets._toolbar import TOOLBAR_ICON_PX, pin_toolbar_width
 from PySide6.QtCore import QSize, Qt
+from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
     QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSpinBox,
     QToolBar, QToolButton, QVBoxLayout, QWidget)
@@ -16,8 +17,14 @@ from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 
 
 def add_figure_header(layout: QVBoxLayout, on_export: Callable[[], None],
-                      on_reset: Callable[[], None]) -> tuple[QToolButton, SelectionStatus]:
-    """Add Timeplot's toolbar actions to an embedded figure panel.
+                      on_reset: Callable[[], None], *,
+                      extra_actions: tuple[QAction, ...] = ()) -> tuple[QToolButton, SelectionStatus]:
+    """Add Timeplot's toolbar actions and any plot-specific actions to a figure panel.
+
+    Parameters
+    ----------
+    extra_actions : tuple of QAction, optional
+        Actions to display after the shared export and reset controls.
 
     Returns
     -------
@@ -37,6 +44,7 @@ def add_figure_header(layout: QVBoxLayout, on_export: Callable[[], None],
     bar.setIconSize(QSize(TOOLBAR_ICON_PX, TOOLBAR_ICON_PX))
     export = bar.addAction(ms.qt.icon("download"), "Export…", on_export)
     bar.addAction(ms.qt.icon("refresh"), "Reset view", on_reset)
+    bar.addActions(extra_actions)
     pin_toolbar_width(bar)
 
     # Keep export feedback in the header so saving does not resize the canvas.

@@ -46,10 +46,13 @@ class PreparedObservation:
 
 @dataclass(slots=True)
 class PreparedGroupData:
+    """Store prepared observations and the IDs assigned before data availability checks."""
+
     group_id: str
     name: str
     color: str | None
     observations: list[PreparedObservation] = field(default_factory=list)
+    expected_subject_ids: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -407,8 +410,8 @@ def _prepare_grouped_plot_data(state: dict[str, Any], feature_id: str, band_id: 
         selected_recordings = _unique_ordered(
             data_index.normalize_recording_id(item) for item in _selected_recordings(state))
         for group_id, group in groups.items():
-            prepared_group = _prepared_group_shell(group_id, group)
             group_subjects = _unique_ordered(_normalize_subject_id(item) for item in group.get("subjects", []))
+            prepared_group = _prepared_group_shell(group_id, group, group_subjects)
             for subject_id in group_subjects:
                 averaged_values = []
                 for recording_id in selected_recordings:
@@ -428,7 +431,7 @@ def _prepare_grouped_plot_data(state: dict[str, Any], feature_id: str, band_id: 
     else:
         selected_subjects = [_normalize_subject_id(item) for item in _selected_subjects(state)]
         for group_id, group in groups.items():
-            prepared_group = _prepared_group_shell(group_id, group)
+            prepared_group = _prepared_group_shell(group_id, group, selected_subjects)
             group_recordings = _unique_ordered(
                 data_index.normalize_recording_id(item) for item in group.get("files", []))
             for subject_id in selected_subjects:
@@ -473,10 +476,12 @@ def _parameter_record_from_path(path: Path, ignored_recording_prefixes: tuple[st
         feature_token=_token(param_match.group(1)), band_id=band_match.group(1), band_token=_token(band_match.group(1)))
 
 
-def _prepared_group_shell(group_id: str, group: dict[str, Any]) -> PreparedGroupData:
+def _prepared_group_shell(group_id: str, group: dict[str, Any], expected_subject_ids: list[str]) -> PreparedGroupData:
+    """Keep the assigned subject IDs even when preparation yields no observation for them."""
     name = str(group.get("group_name") or group_id)
     color = str(group.get("group_color") or "").strip() or None
-    return PreparedGroupData(group_id=group_id, name=name, color=color)
+    return PreparedGroupData(group_id=group_id, name=name, color=color,
+                             expected_subject_ids=tuple(expected_subject_ids))
 
 
 def _analysis_mode(state: dict[str, Any]) -> str:

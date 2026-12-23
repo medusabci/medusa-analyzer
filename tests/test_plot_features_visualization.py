@@ -10,7 +10,8 @@ from PySide6.QtTest import QTest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QLabel, QPushButton, QScrollArea, QSplitter, QToolBar
+from PySide6.QtWidgets import (QApplication, QDialog, QDoubleSpinBox, QFileDialog, QLabel, QMessageBox,
+    QPushButton, QScrollArea, QSplitter, QToolBar)
 
 from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
 from medusa_analyzer.frontend.widgets.plots import base_plot
@@ -91,6 +92,107 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
         self.addCleanup(widget.close)
         widget.show()
         return widget, widget.feature_tabs["psd"]
+
+    def make_violin_comparison(self, root: Path):
+        """Draw two conditions with complete pairs and one absent subject."""
+        derivatives = root / "derivatives"
+        noise = [0.2, 0.2, -0.4, -0.4, 0.2, 0.2]
+        for index, residual in enumerate(noise):
+            subject = f"sub-{index + 1:02}"
+            baseline = 10 + index
+            delta = 2.5 + .25 * (index - 2) + residual
+            _write_param(derivatives, subject, "ses-01", "absolutebandpower", "alpha", [[baseline, baseline + 2]])
+            _write_param(derivatives, subject, "ses-02", "absolutebandpower", "alpha",
+                         [[baseline + delta, baseline + delta + 4]])
+        state = {
+            "derivatives_path": str(derivatives), "analysis_mode": "within",
+            "plot_selected_subjects": [f"sub-{i:02}" for i in range(1, 8)],
+            "plot_selected_features": ["absolute_band_power"], "channel_names": ["Fz", "Cz"],
+            "groups": {str(i): {"group_name": f"Condition {i}", "files": [_recording_id(f"ses-{i:02}")]}
+                       for i in (1, 2)},
+            "plot_features_config": {"preprocessing": {
+                "selected_frequency_bands": [{"id": "alpha", "title": "Alpha"}]}},
+        }
+        widget = PlotFeaturesVisualizationWidget({}, _defaults(), state)
+        self.addCleanup(widget.close)
+        widget.show()
+        self.wait_for_plot(widget)
+        return widget, widget.feature_tabs["absolute_band_power"]
+
+    def test_violin_report_shows_normality_first_and_downloads_markdown(self):
+        """Use the latest drawn samples for the chosen rank test and download the report."""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            widget, tab = self.make_violin_comparison(root)
+            self.assertTrue(tab["report_action"].isEnabled())
+            widget._select_channels(tab["channel_table"], [1])
+            self.assertFalse(tab["report_action"].isEnabled())
+            self.wait_for_plot(widget)
+            self.assertTrue(tab["report_action"].isEnabled())
+            toolbar = tab["page"].findChild(QToolBar)
+            toolbar.widgetForAction(tab["report_action"]).click()
+            dialog = tab["page"].findChild(visualization_module.GroupComparisonDialog)
+            self.assertIsNotNone(dialog)
+            self.wait_until(dialog.method.isEnabled)
+            self.assertIs(dialog._data, tab["report_data"])
+            normality = dialog.normality_view.toPlainText()
+            self.assertIn("Paired differences", normality)
+            self.assertIn("n = 6", normality)
+            self.assertIn("W =", normality)
+            self.assertIsNone(dialog.method.currentData())
+            self.assertFalse(dialog.run_button.isEnabled())
+            self.assertTrue(dialog.report_view.isHidden())
+
+            dialog.method.setCurrentIndex(dialog.method.findData("ranks"))
+            dialog.run_button.click()
+            self.wait_until(dialog.report_view.isVisible)
+            report = dialog.report_view.toPlainText()
+            self.assertIn("Wilcoxon signed-rank test", report)
+            self.assertIn("sub-07", report)
+            self.assertTrue(dialog.report_view.isReadOnly())
+            path = root / "comparison.md"
+            with (patch.object(QFileDialog, "exec", return_value=QDialog.DialogCode.Accepted),
+                  patch.object(QFileDialog, "selectedFiles", return_value=[str(path)])):
+                dialog.download_button.click()
+            self.assertEqual(path.read_text(encoding="utf-8"), report + "\n")
+            dialog.close()
+
+    def test_violin_covariates_use_file_picker_and_refresh_residual_diagnostics(self):
+        """Show a TSV error, then pass typed covariates to the adjusted analysis."""
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            invalid = root / "invalid.tsv"
+            invalid.write_text("age\n22\n", encoding="utf-8")
+            valid = root / "chosen.tsv"
+            rows = "".join(f"sub-{i:02}\t{i + 19}\n" for i in range(1, 7))
+            valid.write_text("participant_id\tage\n" + rows, encoding="utf-8")
+            widget, tab = self.make_violin_comparison(root)
+            tab["report_action"].trigger()
+            dialog = tab["page"].findChild(visualization_module.GroupComparisonDialog)
+            self.wait_until(dialog.method.isEnabled)
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(invalid), "")) as picker:
+                dialog.adjust_covariates.click()
+                self.wait_until(lambda: dialog._status.property("status") == "error")
+                picker.assert_called_once()
+                self.assertIn("participant_id", dialog._status.text())
+            self.assertFalse(dialog.run_button.isEnabled())
+
+            with patch.object(QFileDialog, "getOpenFileName", return_value=(str(valid), "")):
+                dialog.browse_button.click()
+                self.wait_until(lambda: dialog.covariates_table.rowCount() == 1)
+            self.assertFalse(dialog.method.isEnabled())
+            kind = dialog.covariates_table.cellWidget(0, 1)
+            kind.setCurrentIndex(kind.findData("numeric"))
+            self.wait_until(dialog.method.isEnabled)
+            self.assertIn("model residuals", dialog.normality_view.toPlainText())
+            self.assertEqual(dialog.method.findData("ranks"), -1)
+            self.assertFalse(dialog.run_button.isEnabled())
+            dialog.method.setCurrentIndex(dialog.method.findData("means"))
+            dialog.run_button.click()
+            self.wait_until(dialog.report_view.isVisible)
+            self.assertIn("Paired difference regression (HC3)", dialog.report_view.toPlainText())
+            self.assertIn("Participants table", dialog.report_view.toPlainText())
+            dialog.close()
 
     def test_channel_edits_are_coalesced_and_only_latest_result_is_drawn(self):
         widget, tab = self.make_psd_widget()
@@ -350,9 +452,12 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             for other in widget.feature_tabs.values():
                 toolbar = other["page"].findChild(QToolBar)
                 self.assertIsNotNone(toolbar)
-                self.assertEqual([a.text() for a in toolbar.actions()], ["Export…", "Reset view"])
+                self.assertEqual([a.text() for a in toolbar.actions()], ["Export…", "Reset view", "Report stats"])
                 self.assertTrue(all(not a.icon().isNull() for a in toolbar.actions()))
                 self.assertIs(toolbar.widgetForAction(toolbar.actions()[0]), other["export_button"])
+            with patch.object(QMessageBox, "information") as unavailable:
+                tab["report_action"].trigger()
+                unavailable.assert_called_once_with(widget, "Report stats", "Statistics are unavailable for this plot type.")
             parameter.setCurrentIndex(parameter.findData("variance|beta"))
             widget._select_channels(tab["channel_table"], [1])
             controls["marker_size"]["control"].setValue(60)
@@ -491,6 +596,9 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 tab["dynamic_controls"]["colormap"]["control"].setCurrentText("plasma")
                 self.wait_for_plot(widget)
                 tab["canvas"].draw()
+                with patch.object(QMessageBox, "information") as unavailable:
+                    tab["report_action"].trigger()
+                    unavailable.assert_called_once()
                 ax = tab["figure"].axes[0]
                 self.assertEqual(ax.get_title(), "Rest", [t.get_text() for t in ax.texts])
                 labels = ax.get_xticklabels() if view == "heatmap" else ax.texts
