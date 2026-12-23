@@ -41,6 +41,7 @@ from typing import Any
 from PySide6.QtCore import Signal
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout,
     QWidget)
+from medusa_analyzer.frontend import MAX_CONTENT_WIDTH
 from medusa_analyzer.frontend.navigator import Navigator
 from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
 from medusa_analyzer.frontend.widgets.step_progress_bar import StepProgressBar
@@ -76,9 +77,14 @@ class WorkflowShell(QWidget):
         self.steps = steps
         self.state = state
 
-        # Layout principal
-        root = QVBoxLayout(self)
-        root.setContentsMargins(34, 22, 34, 28)
+        # Center the whole workflow while keeping modal overlays full-window.
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(34, 22, 34, 28)
+        self.content = QWidget()
+        self.content.setMaximumWidth(MAX_CONTENT_WIDTH)
+        outer.addWidget(self.content)
+        root = QVBoxLayout(self.content)
+        root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(16)
 
         top = QHBoxLayout()

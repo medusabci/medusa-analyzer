@@ -7,6 +7,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QLabel, QScrollArea, QVBoxLayout, QWidget
 
+from medusa_analyzer.frontend import MAX_CONTENT_WIDTH
 from medusa_analyzer.frontend.experiments import ExperimentDefinition
 from medusa_analyzer.frontend.widgets.dashboard_hero import DashboardHero
 from medusa_analyzer.frontend.widgets.experiment_card import ExperimentCard
@@ -93,7 +94,6 @@ class DashboardPage(QScrollArea):
 
         self.container = QWidget() # columna principal del dashboard
         self.container.setObjectName("dashboardContainer")
-        self.container.setMaximumWidth(1120)
         layout = QVBoxLayout(self.container) # Aquí metemos el hero y las categorías
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(28)
@@ -150,7 +150,7 @@ class DashboardPage(QScrollArea):
             # Creamos las tarjetas de cada experimento
             card = ExperimentCard(title=item.title, subtitle=item.subtitle,
                 icon_path=Path(item.icon_path) if item.icon_path else None,
-                enabled=item.enabled, status=item.status, accent=item.accent)
+                enabled=item.enabled, status=item.status, accent=item.accent, experiment_id=item.id)
             if item.enabled:
                 # IMPORTANTE: cuando la clicamos emite señal con la ruta específica. Aquí detectamos que una tarjeta ha
                 # emitido un click y ejecutamos la función lambda. Esta función hace que DashboardPage emita route_requestec
@@ -174,5 +174,5 @@ class DashboardPage(QScrollArea):
         self.outer.setContentsMargins(horizontal_margin, vertical_margin, horizontal_margin, vertical_margin + 14)
         for section_layout in self.section_layouts:
             section_layout.setContentsMargins(section_margin, 24 if width < 540 else 29, section_margin, section_margin)
-        self.container.setFixedWidth(max(0, min(1120, width - horizontal_margin * 2 - 2)))
+        self.container.setFixedWidth(max(0, min(MAX_CONTENT_WIDTH, width - horizontal_margin * 2 - 2)))
         super().resizeEvent(event)

@@ -2,15 +2,13 @@
 
 This module provides the visual and interactive card widget used in the dashboard
 to display and launch analysis workflows and experiments. It encapsulates different
-visual features: state badges, circular icon rendering, elevation hover animations,
+visual features: state badges, static illustrations, elevation hover animations,
 and keyboard/mouse activation mechanisms.
 
 Relevant Classes and Functions:
     - _render_circular_icon: Helper function to crop and antialias image icons into circles.
     - ExperimentCard: Interactive QWidget card container with elevation and focus handling.
 
-MEDUSA Analyzer Dependencies:
-    - None
 """
 
 from pathlib import Path
@@ -21,6 +19,8 @@ from PySide6.QtGui import (QColor, QCursor, QKeyEvent, QMouseEvent, QPainter,
     QPainterPath, QPixmap)
 from PySide6.QtWidgets import (QFrame, QGraphicsDropShadowEffect, QHBoxLayout,
     QLabel, QSizePolicy, QVBoxLayout, QWidget)
+
+from medusa_analyzer.frontend.widgets.experiment_preview import ExperimentPreview
 
 
 def _render_circular_icon(icon_path: Path, size: int = 106) -> QPixmap:
@@ -69,14 +69,14 @@ def _render_circular_icon(icon_path: Path, size: int = 106) -> QPixmap:
 class ExperimentCard(QWidget):
     """Interactive dashboard card representing an analysis experiment or workflow.
 
-    Provides visual identification via cropped icon, title, description, and status
+    Provides visual identification via preview, title, description, and status
     badge. Supports hover elevation animations, keyboard navigation, and click signals.
     """
 
     clicked = Signal() # definimos una señal llamada clicked
 
     def __init__(self, title: str, subtitle: str, icon_path: Path | None, enabled: bool = True,
-        status: str = "", accent: str = "burgundy"):
+        status: str = "", accent: str = "burgundy", experiment_id: str = ""):
         """Initializes the ExperimentCard widget, subcomponents, and animations.
 
         Parameters
@@ -93,6 +93,8 @@ class ExperimentCard(QWidget):
             Explicit status override (e.g., 'Beta', 'Updating'), by default "".
         accent : str, optional
             Color theme token used for styling properties, by default "burgundy".
+        experiment_id : str, optional
+            Selects a themed illustration. Other experiments keep their icon or title.
         """
         super().__init__()
         self._hover_progress = 0.0 # variable que controla la animación de hover
@@ -140,15 +142,18 @@ class ExperimentCard(QWidget):
         root.addLayout(badge_row)
         root.addSpacing(6)
 
-        icon = QLabel()
-        icon.setObjectName("moduleIcon")
-        icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setFixedSize(112, 112)
-        if icon_path is not None and icon_path.is_file():
-            icon.setPixmap(_render_circular_icon(icon_path, size=96))
+        if ExperimentPreview.supports(experiment_id):
+            root.addWidget(ExperimentPreview(experiment_id))
         else:
-            icon.setText(title)
-        root.addWidget(icon, alignment=Qt.AlignmentFlag.AlignHCenter)
+            icon = QLabel()
+            icon.setObjectName("moduleIcon")
+            icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon.setFixedSize(112, 112)
+            if icon_path is not None and icon_path.is_file():
+                icon.setPixmap(_render_circular_icon(icon_path, size=96))
+            else:
+                icon.setText(title)
+            root.addWidget(icon, alignment=Qt.AlignmentFlag.AlignHCenter)
         root.addSpacing(11)
 
         title_label = QLabel(title) # Título

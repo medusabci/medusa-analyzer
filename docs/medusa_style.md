@@ -56,6 +56,25 @@ clara de MEDUSA Style en un contexto local de Matplotlib. Así se puede revisar
 el resultado de la exportación en ambos temas sin cambiar los colores de los
 grupos. La pantalla de inicio y los iconos de marca conservan sus imágenes.
 
+## Ilustraciones de las tarjetas
+
+[ExperimentPreview](../medusa_analyzer/frontend/widgets/experiment_preview.py)
+dibuja una ilustración fija por experimento con Qt y los colores del tema
+activo. Las señales y las gráficas usan datos sintéticos.
+
+Para añadir una escena, registra en `_SCENES` el `id` del experimento que
+aparece en `info.json`. La función recibe el pintor y la paleta, y usa un
+área de 240 × 120 unidades. Las tarjetas sin escena registrada conservan el
+icono indicado en `info.json`.
+
+## Ancho del contenido
+
+El dashboard y los experimentos comparten un ancho máximo de 1.120 píxeles
+lógicos, definido por `MAX_CONTENT_WIDTH` en [frontend](../medusa_analyzer/frontend/__init__.py).
+El contenido se centra al maximizar la ventana y se adapta al espacio
+disponible al reducirla. Las ventanas de carga y progreso siguen cubriendo
+toda la página.
+
 ## Ampliar la interfaz
 
 Para un control reutilizable, define su aspecto en `medusa_style/assets/qss/base.qss`
@@ -83,10 +102,10 @@ de la paleta, como `$link`, `$surface` y `$accent_primary_tint`, para que cada
 tema aporte sus propios colores. Los widgets con dibujo personalizado pueden
 leer la paleta activa o recibir valores mediante `qproperty-` en la plantilla.
 
-Para comprobar la resolución de recursos, el cambio de tema, los avisos y la
-persistencia de la preferencia, ejecuta las pruebas de integración de Qt.
+Para comprobar los recursos, el cambio de tema, los avisos y las ilustraciones,
+ejecuta las pruebas de integración de Qt.
 
 ```powershell
 $env:QT_QPA_PLATFORM = "offscreen"
-.\.venv\Scripts\python.exe -m unittest tests.test_stylesheet_assets
+.\.venv\Scripts\python.exe -m unittest tests.test_stylesheet_assets tests.test_experiment_preview
 ```

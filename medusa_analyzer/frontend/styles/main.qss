@@ -85,6 +85,11 @@ QLabel#moduleBadge[status="ready"] {
     background: $success_tint;
     border-color: $success;
 }
+QFrame#modulePreview {
+    background: $plot_bg;
+    border: $border_w solid $border;
+    border-radius: $radius_lg;
+}
 QLabel#moduleIcon {
     color: $link;
     background: $accent_primary_tint;

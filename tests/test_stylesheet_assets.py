@@ -9,6 +9,7 @@ from PySide6.QtCore import QSettings
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton
 
+from medusa_analyzer.frontend import MAX_CONTENT_WIDTH
 from medusa_analyzer.frontend.app import MainWindow, _analyzer_qss, _configure_theme, _load_stylesheet
 from medusa_analyzer.frontend.widgets.progress_log import ProgressLog
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
@@ -84,6 +85,30 @@ class ThemeSwitchTests(unittest.TestCase):
         self.settings.setValue("appearance/theme", "obsolete")
         _configure_theme(self.app)
         self.assertEqual(ms.current_theme(), ms.DARK)
+
+    def test_wide_window_centers_the_dashboard_and_workflow(self):
+        window = MainWindow()
+        self.addCleanup(window.close)
+        window.show()
+        for width in (1920, 1020, 2560):
+            with self.subTest(width=width):
+                window.resize(width, 800)
+                window.router.navigate("dashboard")
+                self.app.processEvents()
+                dashboard = window.dashboard
+                column = dashboard.container
+                self.assertLessEqual(column.width(), MAX_CONTENT_WIDTH)
+                self.assertLessEqual(abs(column.geometry().center().x() - dashboard.viewport().rect().center().x()), 1)
+
+                window.router.navigate("experiment:eeg")
+                self.app.processEvents()
+                page = window.pages["experiment:eeg"]
+                self.assertEqual(page.width(), width)
+                self.assertEqual(page.content.width(), min(MAX_CONTENT_WIDTH, width - 68))
+                self.assertLessEqual(abs(page.content.geometry().center().x() - page.rect().center().x()), 1)
+                self.assertEqual(page.stepper.width(), page.content.width())
+                self.assertEqual(page.stack.width(), page.content.width())
+                self.assertEqual(page.next_button.geometry().right(), page.content.rect().right())
 
     def test_notice_and_previous_log_messages_follow_theme(self):
         notice = SelectionStatus("Select recordings")
