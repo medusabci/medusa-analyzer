@@ -27,7 +27,7 @@ Component Hierarchy:
 MEDUSA Analyzer Dependencies:
     - medusa_analyzer.frontend.navigator.Navigator: Controls low-level page switching and index indexing inside the
     underlying QStackedWidget.
-    - medusa_analyzer.frontend.widgets.progress_overlay.ProgressOverlay: Displays a modal loading overlay during
+    - medusa_analyzer.frontend.widgets.loading_overlay.LoadingOverlay: Displays a modal loading overlay during
     computationally intensive step activations.
     - medusa_analyzer.frontend.widgets.step_progress_bar.StepProgressBar: Visual indicator rendering stage titles
      and reflecting completion, active, or locked states.
@@ -43,7 +43,7 @@ from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushB
     QWidget)
 from medusa_analyzer.frontend import MAX_CONTENT_WIDTH
 from medusa_analyzer.frontend.navigator import Navigator
-from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
+from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.widgets.step_progress_bar import StepProgressBar
 
 
@@ -129,7 +129,7 @@ class WorkflowShell(QWidget):
                 changed_signal.connect(self._refresh_navigation)
             progress_signal = getattr(widget, "preparation_progress", None)
             if step.get("show_progress_overlay") and progress_signal is not None:
-                progress_signal.connect(self._update_preparation_progress)
+                progress_signal.connect(self._refresh_loading_overlay)
         root.addWidget(self.stack, 1)
 
         actions = QHBoxLayout()
@@ -146,7 +146,7 @@ class WorkflowShell(QWidget):
         actions.addWidget(self.next_button)
         root.addLayout(actions)
 
-        self.overlay = ProgressOverlay(self, show_log=False)
+        self.overlay = LoadingOverlay(self)
 
         self._activate_step(self.navigator.current_index())
         self._refresh_navigation()
@@ -198,20 +198,20 @@ class WorkflowShell(QWidget):
         show_progress = step.get("show_progress_overlay", False)
         try:
             if show_progress:
-                self.overlay.start_process(f"Preparing {step['title'].lower()}...")
+                self.overlay.start(f"Preparing {step['title'].lower()}…")
                 self.overlay.repaint()
             self.navigator.go_to(index)
             on_step_activated = getattr(step["widget"], "on_step_activated", None)
             if callable(on_step_activated):
                 on_step_activated()
             if show_progress:
-                self._update_preparation_progress(100)
+                self._refresh_loading_overlay()
         finally:
             if show_progress:
                 self.overlay.hide()
 
-    def _update_preparation_progress(self, percent: int) -> None:
-        self.overlay.progress.setValue(percent)
+    def _refresh_loading_overlay(self) -> None:
+        # Allow spinner ticks between tabs while Qt builds the controls on the GUI thread.
         QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
 
     def _run_before_next(self) -> bool:

@@ -3,12 +3,13 @@ import json
 import threading
 import unittest
 from unittest.mock import patch
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea
+from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QLabel, QPushButton, QScrollArea, QSplitter
 
 from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
 from medusa_analyzer.frontend.widgets.plots import base_plot
@@ -119,7 +120,7 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 self.assertTrue(job.cancel.is_set())
                 self.assertEqual(widget.state["plot_feature_configs"]["psd"]["selected_channels"], [2])
                 self.assertFalse(tab["export_button"].isEnabled())
-                with patch.object(visualization_module.QDialog, "exec") as dialog:
+                with patch.object(QDialog, "exec") as dialog:
                     widget._export_feature_figure("psd")
                     dialog.assert_not_called()
             finally:
@@ -165,11 +166,10 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
 
         plots = page.steps[-1]["widget"]
         events = []
-        plots.tabs.currentChanged.connect(lambda _: events.append(("tab", page.overlay.isVisible())))
-        progress = []
-        page.overlay.progress.valueChanged.connect(progress.append)
+        spinner = page.overlay.spinner
+        plots.tabs.currentChanged.connect(lambda _: events.append(("tab", spinner.isVisible() and spinner.timer.isActive())))
         with (
-            patch.object(page.overlay, "paintEvent", wraps=page.overlay.paintEvent) as paint,
+            patch.object(spinner, "paintEvent", wraps=spinner.paintEvent) as paint,
             patch.object(plots, "_draw_feature_plot", side_effect=lambda *args:
                          events.append(("draw", plots.feature_tabs["psd"]["loading"].isVisible()))),
         ):
@@ -178,9 +178,41 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             self.wait_for_plot(plots)
         self.assertEqual(events, [("switch", True), ("tab", True), ("draw", True)])
         self.assertEqual(plots.tabs.count(), 2)
-        self.assertEqual(progress, [0, 33, 66, 100])
+        self.assertFalse(spinner.timer.isActive())
         self.assertTrue(page.overlay.isHidden())
         self.assertTrue(plots.feature_tabs["psd"]["loading"].isHidden())
+
+        with patch.object(plots, "on_step_activated", side_effect=ValueError("Invalid data")):
+            with self.assertRaisesRegex(ValueError, "Invalid data"):
+                page._activate_step(len(page.steps) - 1)
+        self.assertTrue(page.overlay.isHidden())
+        self.assertFalse(spinner.timer.isActive())
+
+    def test_export_reads_current_width_and_height_after_dragging_the_splitter(self):
+        widget, tab = self.make_psd_widget()
+        widget.resize(1100, 840)
+        self.wait_for_plot(widget)
+        sizes = []
+
+        def capture_size(dialog):
+            sizes.append(tuple(control.value() for control in dialog.findChildren(QDoubleSpinBox)))
+            return QDialog.DialogCode.Rejected
+
+        with patch.object(QDialog, "exec", capture_size):
+            before = tuple(tab["figure"].get_size_inches())
+            tab["export_button"].click()
+            handle = tab["page"].findChild(QSplitter).handle(1)
+            center = handle.rect().center()
+            QTest.mousePress(handle, Qt.MouseButton.LeftButton, pos=center)
+            QTest.mouseMove(handle, center - QPoint(100, 0))
+            QTest.mouseRelease(handle, Qt.MouseButton.LeftButton, pos=center)
+            self.app.processEvents()
+            after = tuple(tab["figure"].get_size_inches())
+            tab["export_button"].click()
+
+        self.assertGreater(after[0], before[0])
+        self.assertEqual(sizes, [tuple(round(x, 2) for x in size) for size in (before, after)])
+        self.assertTrue(tab["export_status"].isHidden())
 
     def test_stream_iac_averages_samples_before_epochs_across_chunks(self):
         import numpy as np
@@ -401,11 +433,17 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 self.assertTrue(all(label.get_color() != "#aaaaaa" for label in labels))
 
             path = Path(folder) / "network.png"
-            tab["last_export"].update(width=6, height=4, dpi=120, path=str(path))
+            tab["last_export"].update(dpi=120, path=str(path))
             size = tab["figure"].get_size_inches().copy()
             pixels = bytes(tab["canvas"].buffer_rgba())
-            dialog = visualization_module.QDialog
-            with patch.object(dialog, "exec", return_value=dialog.DialogCode.Accepted):
+
+            def set_size(dialog):
+                width, height = dialog.findChildren(QDoubleSpinBox)
+                width.setValue(6)
+                height.setValue(4)
+                return QDialog.DialogCode.Accepted
+
+            with patch.object(QDialog, "exec", set_size):
                 widget._export_feature_figure("aec")
             saved = QImage(str(path))
             self.assertEqual((saved.width(), saved.height()), (720, 480), tab["export_status"].text())
@@ -580,8 +618,9 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             }
 
             widget = PlotFeaturesVisualizationWidget({}, _defaults(), state)
+            self.addCleanup(widget.close)
             widget.show()
-            self.app.processEvents()
+            self.wait_for_plot(widget)
 
             absolute_combo = widget.feature_tabs["absolute_band_power"]["band_combo"]
             relative_combo = widget.feature_tabs["relative_band_power"]["band_combo"]

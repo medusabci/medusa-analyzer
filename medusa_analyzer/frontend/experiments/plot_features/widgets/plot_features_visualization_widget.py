@@ -5,14 +5,13 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from copy import copy, deepcopy
 from dataclasses import dataclass
 from threading import Event
-from pathlib import Path
 from typing import Any
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
-    QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox,
+    QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
 
@@ -20,6 +19,7 @@ from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
 from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
+from medusa_analyzer.frontend.widgets.plot_workflow.export_dialog import add_figure_header, export_plot
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import (BasePlot, ConnectivityPlot, GraphComparisonPlot,
     PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot)
@@ -60,7 +60,7 @@ class _PlotJob:
 
 class PlotFeaturesVisualizationWidget(QScrollArea):
     changed = Signal()
-    preparation_progress = Signal(int)
+    preparation_progress = Signal()
 
     def __init__(self, experiment_info: dict, defaults: dict, state: dict):
         del experiment_info
@@ -146,12 +146,11 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             if feature_id not in selected_features:
                 stored_configs.pop(feature_id, None)
 
-        # Reserve the last step for connecting the active plot to its loader.
-        for number, feature_id in enumerate(selected_features, start=1):
+        for feature_id in selected_features:
             available_plots = self._available_plots_for_feature(feature_id)
             page = self._build_feature_tab(feature_id, available_plots)
             self.tabs.addTab(page, self._feature_title(feature_id))
-            self.preparation_progress.emit(100 * number // (len(selected_features) + 1))
+            self.preparation_progress.emit()
 
         self._refreshing = False
         for feature_id in selected_features:
@@ -299,24 +298,12 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         figure_panel.setProperty("panel", True)
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
-        figure_header = QHBoxLayout()
-        figure_header.setContentsMargins(0, 0, 0, 0)
-        figure_title = QLabel("Figure")
-        figure_title.setObjectName("panelTitle")
-        export_button = QPushButton("Export")
-        export_button.setProperty("accent", True)
-        export_button.setProperty("role", "plot-export-button")
-        export_status = SelectionStatus()
-        figure_header.addWidget(figure_title)
-        figure_header.addStretch()
-        figure_header.addWidget(export_button)
-        figure_layout.addLayout(figure_header)
+        export_button, export_status = add_figure_header(figure_layout)
         figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         canvas = FigureCanvas(figure)
         canvas.setMinimumHeight(420)
         export_button.setEnabled(False)
         figure_layout.addWidget(canvas, 1)
-        figure_layout.addWidget(export_status)
 
         splitter.addWidget(control_scroll)
         splitter.addWidget(figure_panel)
@@ -343,7 +330,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "loading": LoadingOverlay(canvas),
             "export_status": export_status,
             "export_button": export_button,
-            "last_export": {"width": 8.0, "height": 5.0, "dpi": 300, "path": ""},
+            "last_export": {},
         }
 
         stored = self.state.get("plot_feature_configs", {}).get(feature_id, {})
@@ -827,75 +814,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         tab = self.feature_tabs[feature_id]
         if feature_id != self._current_feature_id() or not tab["export_button"].isEnabled():
             return
-        last_export = tab["last_export"]
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Export plot")
-        layout = QGridLayout(dialog)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setHorizontalSpacing(10)
-        layout.setVerticalSpacing(10)
-
-        width_spin = QDoubleSpinBox()
-        width_spin.setRange(1.0, 40.0)
-        width_spin.setDecimals(1)
-        width_spin.setSingleStep(0.5)
-        width_spin.setValue(float(last_export.get("width", 8.0)))
-        height_spin = QDoubleSpinBox()
-        height_spin.setRange(1.0, 40.0)
-        height_spin.setDecimals(1)
-        height_spin.setSingleStep(0.5)
-        height_spin.setValue(float(last_export.get("height", 5.0)))
-        dpi_spin = QSpinBox()
-        dpi_spin.setRange(72, 1200)
-        dpi_spin.setValue(int(last_export.get("dpi", 300)))
-        path_input = QLineEdit()
-        path_input.setText(str(last_export.get("path") or ""))
-        path_input.setPlaceholderText("Select export path")
-        browse_button = QPushButton("Browse")
-        browse_button.setProperty("variant", "secondary")
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-
-        def browse_path() -> None:
-            current_path = path_input.text().strip() or f"{self._feature_title(feature_id).replace(' ', '_').lower()}.png"
-            selected_path, _ = QFileDialog.getSaveFileName(dialog, "Export plot", current_path, "PNG image (*.png)")
-            if selected_path:
-                path_input.setText(selected_path)
-
-        browse_button.clicked.connect(browse_path)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-
-        layout.addWidget(QLabel("Width"), 0, 0)
-        layout.addWidget(width_spin, 0, 1)
-        layout.addWidget(QLabel("Height"), 1, 0)
-        layout.addWidget(height_spin, 1, 1)
-        layout.addWidget(QLabel("DPI"), 2, 0)
-        layout.addWidget(dpi_spin, 2, 1)
-        layout.addWidget(QLabel("Path"), 3, 0)
-        layout.addWidget(path_input, 3, 1)
-        layout.addWidget(browse_button, 3, 2)
-        layout.addWidget(buttons, 4, 0, 1, 3)
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        path_text = path_input.text().strip()
-        if not path_text:
-            tab["export_status"].set_status("error", "Select an export path.")
-            return
-
-        try:
-            figure = deepcopy(tab["figure"])
-            figure.set_size_inches(width_spin.value(), height_spin.value(), forward=False)
-            if not figure.get_constrained_layout():
-                figure.tight_layout()
-            Path(path_text).parent.mkdir(parents=True, exist_ok=True)
-            figure.savefig(path_text, dpi=dpi_spin.value())
-            tab["last_export"] = {"width": width_spin.value(), "height": height_spin.value(),
-                "dpi": dpi_spin.value(), "path": path_text}
-            tab["export_status"].set_status("ready", f"Saved to {path_text}")
-        except Exception as error:
-            tab["export_status"].set_status("error", str(error))
+        filename = f"{self._feature_title(feature_id).replace(' ', '_').lower()}.png"
+        export_plot(self, tab["figure"], filename, tab["last_export"], tab["export_status"])
 
     def _available_plots_for_feature(self, feature_id: str) -> list[dict[str, Any]]:
         config_data = self.state.get("plot_features_config")

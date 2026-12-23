@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from copy import deepcopy
-from pathlib import Path
 from typing import Any
 
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
@@ -12,10 +11,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QCheckBox,
     QComboBox,
-    QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
-    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -33,11 +29,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
 from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
+from medusa_analyzer.frontend.widgets.plot_workflow.export_dialog import add_figure_header, export_plot
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
-from medusa_analyzer.frontend.widgets.progress_overlay import ProgressOverlay
 from medusa_analyzer.frontend.widgets.plots import (
     ERPPlot,
     EpochDataIndex,
@@ -48,12 +45,8 @@ from medusa_analyzer.frontend.widgets.plots import (
 def _prepare_erp_plot_data(state_snapshot: dict[str, Any], band_id: str, selected_channels: list[int],
     data_index: EpochDataIndex, request_id: int, cache_key: tuple[Any, ...],
     progress_callback=None, log_callback=None) -> dict[str, Any]:
-    del log_callback
-    if progress_callback is not None:
-        progress_callback(15)
+    del progress_callback, log_callback
     prepared_data = prepare_grouped_epoch_data(state_snapshot, band_id, selected_channels, data_index)
-    if progress_callback is not None:
-        progress_callback(90)
     return {
         "request_id": request_id,
         "cache_key": cache_key,
@@ -85,7 +78,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         self._active_plot_cache_key: tuple[Any, ...] | None = None
         self.runner = TaskRunner()
         self.dynamic_controls: dict[str, dict[str, Any]] = {}
-        self.last_export = {"width": 8.0, "height": 5.0, "dpi": 300, "path": ""}
+        self.last_export = {}
 
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -116,8 +109,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         self.status_label = SelectionStatus()
         root.addWidget(self.status_label)
 
-        self.overlay = ProgressOverlay(self, show_log=False)
-        self.overlay.close_button.clicked.connect(lambda _checked=False: self.changed.emit())
+        self.overlay = LoadingOverlay(self)
 
         self._refresh_from_state()
 
@@ -230,25 +222,14 @@ class PlotERPVisualizationWidget(QScrollArea):
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
 
-        figure_header = QHBoxLayout()
-        figure_title = QLabel("Figure")
-        figure_title.setObjectName("panelTitle")
-        export_button = QPushButton("Export")
-        export_button.setProperty("accent", True)
-        export_button.setProperty("role", "plot-export-button")
+        export_button, self.export_status = add_figure_header(figure_layout)
         export_button.clicked.connect(self._export_figure)
-        figure_header.addWidget(figure_title)
-        figure_header.addStretch()
-        figure_header.addWidget(export_button)
-        figure_layout.addLayout(figure_header)
 
         self.figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         self.canvas = FigureCanvas(self.figure)
         self.canvas.setMinimumHeight(420)
         figure_layout.addWidget(self.canvas, 1)
 
-        self.export_status = SelectionStatus()
-        figure_layout.addWidget(self.export_status)
         return figure_panel
 
     def _refresh_from_state(self) -> None:
@@ -629,8 +610,7 @@ class PlotERPVisualizationWidget(QScrollArea):
     def _start_plot_recalculation(self, request_id: int, cache_key: tuple[Any, ...], band_id: str,
         selected_channels: list[int], visualization: dict[str, Any], data_index: EpochDataIndex) -> None:
         self._active_plot_cache_key = cache_key
-        self.overlay.start_process("Recalculating plot...")
-        self.overlay.progress.setValue(10)
+        self.overlay.start("Recalculating plot…")
 
         worker = Worker(
             _prepare_erp_plot_data,
@@ -641,7 +621,6 @@ class PlotERPVisualizationWidget(QScrollArea):
             request_id,
             cache_key,
         )
-        worker.signals.progress.connect(self.overlay.progress.setValue)
         worker.signals.result.connect(
             lambda result, plot_id="plot_erp", band=band_id, channels=list(selected_channels),
             params=deepcopy(visualization): self._plot_data_ready(result, plot_id, band, channels, params))
@@ -663,7 +642,6 @@ class PlotERPVisualizationWidget(QScrollArea):
             if len(self._prepared_data_cache) > 12:
                 self._prepared_data_cache.pop(next(iter(self._prepared_data_cache)))
 
-        self.overlay.progress.setValue(100)
         self._draw_plot(plot_id, band_id, selected_channels, visualization,
             prepared_data=prepared_data, request_id=request_id,
             cache_key=cache_key if isinstance(cache_key, tuple) else None)
@@ -749,71 +727,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         table.setMinimumHeight(frame_height + header_height + rows_height)
 
     def _export_figure(self) -> None:
-        dialog = QDialog(self)
-        dialog.setWindowTitle("Export plot")
-        layout = QGridLayout(dialog)
-        layout.setContentsMargins(18, 18, 18, 18)
-        layout.setHorizontalSpacing(10)
-        layout.setVerticalSpacing(10)
-
-        width_spin = QDoubleSpinBox()
-        width_spin.setRange(1.0, 40.0)
-        width_spin.setDecimals(1)
-        width_spin.setSingleStep(0.5)
-        width_spin.setValue(float(self.last_export.get("width", 8.0)))
-        height_spin = QDoubleSpinBox()
-        height_spin.setRange(1.0, 40.0)
-        height_spin.setDecimals(1)
-        height_spin.setSingleStep(0.5)
-        height_spin.setValue(float(self.last_export.get("height", 5.0)))
-        dpi_spin = QSpinBox()
-        dpi_spin.setRange(72, 1200)
-        dpi_spin.setValue(int(self.last_export.get("dpi", 300)))
-        path_input = QLineEdit()
-        path_input.setText(str(self.last_export.get("path") or ""))
-        path_input.setPlaceholderText("Select export path")
-        browse_button = QPushButton("Browse")
-        browse_button.setProperty("variant", "secondary")
-        buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-
-        def browse_path() -> None:
-            current_path = path_input.text().strip() or "plot_erp.png"
-            selected_path, _ = QFileDialog.getSaveFileName(dialog, "Export plot", current_path, "PNG image (*.png)")
-            if selected_path:
-                path_input.setText(selected_path)
-
-        browse_button.clicked.connect(browse_path)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-
-        layout.addWidget(QLabel("Width"), 0, 0)
-        layout.addWidget(width_spin, 0, 1)
-        layout.addWidget(QLabel("Height"), 1, 0)
-        layout.addWidget(height_spin, 1, 1)
-        layout.addWidget(QLabel("DPI"), 2, 0)
-        layout.addWidget(dpi_spin, 2, 1)
-        layout.addWidget(QLabel("Path"), 3, 0)
-        layout.addWidget(path_input, 3, 1)
-        layout.addWidget(browse_button, 3, 2)
-        layout.addWidget(buttons, 4, 0, 1, 3)
-
-        if dialog.exec() != QDialog.DialogCode.Accepted:
-            return
-
-        path_text = path_input.text().strip()
-        if not path_text:
-            self.export_status.set_status("error", "Select an export path.")
-            return
-
-        try:
-            self.figure.set_size_inches(width_spin.value(), height_spin.value())
-            Path(path_text).parent.mkdir(parents=True, exist_ok=True)
-            self.figure.savefig(path_text, dpi=dpi_spin.value())
-            self.last_export = {"width": width_spin.value(), "height": height_spin.value(),
-                "dpi": dpi_spin.value(), "path": path_text}
-            self.export_status.set_status("ready", f"Saved to {path_text}")
-        except Exception as error:
-            self.export_status.set_status("error", str(error))
+        export_plot(self, self.figure, "plot_erp.png", self.last_export, self.export_status)
 
     def on_step_activated(self) -> None:
         self._data_index = None

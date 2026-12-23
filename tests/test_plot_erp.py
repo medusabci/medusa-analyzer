@@ -7,6 +7,9 @@ from unittest.mock import patch
 import numpy as np
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
+from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QSpinBox
 
 from medusa_analyzer.frontend.experiments import discover_experiments
 from medusa_analyzer.frontend.experiments.plot_erp.widgets.plot_erp_visualization_widget import PlotERPVisualizationWidget
@@ -48,6 +51,59 @@ class PlotERPTests(unittest.TestCase):
         self.assertEqual(PlotERPVisualizationWidget._channel_indices_from_config([], 3), [0])
         self.assertEqual(PlotERPVisualizationWidget._channel_indices_from_config(["2", "bad", 5], 3), [2])
         self.assertEqual(PlotERPVisualizationWidget._channel_indices_from_config([1, 1, 0], 3), [0, 1])
+
+    def test_spinner_and_export_size_follow_the_erp_preview(self):
+        app = QApplication.instance() or QApplication([])
+        with TemporaryDirectory() as folder:
+            _write_epoch(Path(folder), "sub-01", "ses-01", "broadband", [[[1, 2], [3, 4], [5, 6]]])
+            state = {
+                "derivatives_path": folder, "plot_selected_subjects": ["sub-01"], "channel_names": ["C1", "C2"],
+                "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+            }
+            defaults = {"plots": {"available_plot_types": [{"id": "plot_erp"}]}}
+            widget = PlotERPVisualizationWidget({}, defaults, state)
+            self.addCleanup(widget.close)
+            widget.resize(1100, 840)
+            widget.show()
+            widget._draw_timer.stop()
+            widget._draw_current_plot()
+            self.assertTrue(widget.overlay.spinner.isVisible())
+            for _ in range(500):
+                if widget.overlay.isHidden():
+                    break
+                QTest.qWait(10)
+            self.assertTrue(widget.overlay.isHidden())
+            self.assertFalse(widget.overlay.spinner.timer.isActive())
+            self.assertTrue(widget.figure.axes[0].lines)
+
+            path = str(Path(folder) / "erp.png")
+            settings = []
+
+            def edit_first_export(dialog):
+                width, height = dialog.findChildren(QDoubleSpinBox)
+                dpi = dialog.findChild(QSpinBox)
+                output = dialog.layout().itemAtPosition(3, 1).widget()
+                settings.append((width.value(), height.value(), dpi.value(), output.text()))
+                if len(settings) > 1:
+                    return QDialog.DialogCode.Rejected
+                width.setValue(5.5)
+                height.setValue(4)
+                dpi.setValue(120)
+                output.setText(path)
+                return QDialog.DialogCode.Accepted
+
+            with patch.object(QDialog, "exec", edit_first_export):
+                initial = widget.figure.get_size_inches()
+                widget._export_figure()
+                image = QImage(path)
+                self.assertEqual((image.width(), image.height()), (660, 480), widget.export_status.text())
+                app.processEvents()
+                np.testing.assert_array_equal(widget.figure.get_size_inches(), initial)
+                widget.resize(960, 750)
+                app.processEvents()
+                current = widget.figure.get_size_inches()
+                widget._export_figure()
+            self.assertEqual(settings, [(*initial.round(2), 300, ""), (*current.round(2), 120, path)])
 
     def test_epoch_index_uses_discovered_files_and_caches_reduced_values(self):
         with TemporaryDirectory() as tmp_dir:
