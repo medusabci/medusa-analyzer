@@ -42,7 +42,7 @@ class Worker(QRunnable):
             result_from_function = self.function(*self.args, **self.kwargs)
             self.signals.result.emit(result_from_function) # emitimos resultado de la función lanzada en 2º plano
         except Exception as exc:
-            self.signals.error.emit(f"{exc}\n{traceback.format_exc()}") # emitimos error
+            self.signals.error.emit(f"{str(exc).strip() or type(exc).__name__}\n{traceback.format_exc()}")
         finally:
             self.signals.finished.emit() # emitimos señal de completado
 
@@ -55,4 +55,9 @@ class TaskRunner:
         self._active.add(worker)
         worker.signals.finished.connect(lambda: self._active.discard(worker))
         # Ejecutamos el worker en un hilo de fondo. Esto llama automáticamente a worker.run()
-        self.pool.start(worker)
+        try:
+            self.pool.start(worker)
+        except Exception as exc:
+            # A rejected task never reaches Worker.run() or its finally block.
+            worker.signals.error.emit(str(exc).strip() or type(exc).__name__)
+            worker.signals.finished.emit()

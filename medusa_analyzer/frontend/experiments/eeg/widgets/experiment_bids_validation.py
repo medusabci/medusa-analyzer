@@ -76,6 +76,8 @@ def load_eeg_bids_dataset(root: str | Path, config: dict[str, Any] | None = None
         metadata = recording["metadata"] # Obtenemos lso metadatos
         try:
             sampling_frequency = float(metadata["SamplingFrequency"])
+            if not isfinite(sampling_frequency) or sampling_frequency <= 0:
+                raise ValueError
         except (KeyError, TypeError, ValueError):
             warnings.append(f"Skipping {recording['relative_path']}: missing or invalid SamplingFrequency.")
             continue
@@ -95,8 +97,10 @@ def load_eeg_bids_dataset(root: str | Path, config: dict[str, Any] | None = None
         task = entities.get("task") or metadata.get("TaskName") or task_info.get("TaskName") or task_info.get("Taskname")
         task = task or task_nested.get("TaskName") or task_nested.get("Taskname") or "n/a"
         # Obtenemos información de los canales
-        channel_names = tuple(str(row.get("label", "")).strip() for row in signal_rows if row.get("label"))
-        channel_types = tuple(str(row.get("type", "")).strip().upper() for row in signal_rows if row.get("label"))
+        channel_names = tuple(str(row.get("label") or row.get("name") or "").strip() for row in signal_rows)
+        if not all(channel_names):
+            warnings.append(f"Skipping {recording['relative_path']}: missing channel names in channels.tsv.")
+            continue
         reference = str(metadata.get("EEGReference") or "n/a")
         # Obtenemos información de los eventos
         events = recording["tables"].get("events") or []

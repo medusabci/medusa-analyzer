@@ -30,6 +30,7 @@ class ConverterLoadDataWidget(LoadDataWidget):
                     build_call=lambda paths: WorkerCall(
                         function=load_converter_source,
                         kwargs={"input_data": [Path(path) for path in paths],
+                            "extensions": allowed_extensions,
                             "validation_type": "files"}),
                     display_names=lambda paths: [Path(path).name for path in paths],
                     status_text=lambda paths: f"Reading {len(paths)} MEDUSA file(s)...",

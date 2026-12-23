@@ -109,8 +109,7 @@ class FeaturesWidget(QScrollArea):
                 continue
             self._add_feature_controls(layout, feature, str(group.get("id", "")))
 
-        # Esto es para subcategorÃ­as de una top-feature. Por ejemplo, la top-feature 'connectivity' tiene las categorÃ­as
-        # amplitud, fase y coherencia. A su vez, cada subcategorÃ­a tiene varias features.
+        # Por ejemplo, la conectividad se divide en amplitud y fase.
         for subcategory in group.get("subcategories", []):
             subgroup_title = QLabel(str(subcategory.get("title", "")))
             subgroup_title.setObjectName("subgroupTitle")

@@ -4,6 +4,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtWidgets import QComboBox
 
 from medusa_analyzer.frontend.widgets import LoadDataAction, LoadDataWidget, WorkerCall
@@ -75,6 +76,8 @@ class EEGLoadDataWidget(LoadDataWidget):
             selected_paths = [str(self._selected_source)]
 
         groups = list(results.get("groups") or [])
+        if not groups or any(not group.get("recordings") or not group.get("channel_set") for group in groups):
+            raise ValueError("No usable EEG recording configuration was found.")
         self.state["input_data"] = selected_paths
         self.state["bids_root"] = results.get("root")
         self.state.pop("loader_results", None)
@@ -84,17 +87,16 @@ class EEGLoadDataWidget(LoadDataWidget):
         self.files.clear()
 
         self._configuration_groups = groups
-        self.group_combo.blockSignals(True)
-        self.group_combo.clear()
-        self.group_combo.addItem("Select recording configuration", None)
-        for group in groups:
-            self.group_combo.addItem(self._group_label(group), group["id"])
-        self.group_combo.blockSignals(False)
+        with QSignalBlocker(self.group_combo):
+            self.group_combo.clear()
+            self.group_combo.addItem("Select recording configuration", None)
+            for group in groups:
+                self.group_combo.addItem(self._group_label(group), group["id"])
 
         if len(groups) == 1:
             self.group_combo.hide()
             self._apply_group(groups[0])
-        elif groups:
+        else:
             self.group_combo.show()
             self.status_label.set_status("idle", f"{len(groups)} recording configuration(s) found. Select one to continue.")
             self.changed.emit()
@@ -164,5 +166,6 @@ class EEGLoadDataWidget(LoadDataWidget):
             self.state.pop(key, None)
         self._configuration_groups = []
         if hasattr(self, "group_combo"):
-            self.group_combo.clear()
+            with QSignalBlocker(self.group_combo):
+                self.group_combo.clear()
             self.group_combo.hide()

@@ -396,6 +396,8 @@ class OtherDatabaseMappingDialog(QDialog):
         self._start_sample_record_scan(paths)
 
     def _start_sample_record_scan(self, record_path: str) -> None:
+        if self.scan_running:
+            return
         self.scan_running = True
         self._set_scan_controls_enabled(False)
         self.scan_result = None
@@ -421,16 +423,21 @@ class OtherDatabaseMappingDialog(QDialog):
 
     def _scan_failed(self, error: str) -> None:
         self.overlay.hide()
-        QMessageBox.critical(self, "Unable to inspect record", error.splitlines()[0])
+        self.scan_result = self.conversion_context = self.validation_result = None
+        self.apply_button.setEnabled(False)
+        self.inspect_panel.setEnabled(False)
+        self.mapping_panel.setEnabled(False)
+        self.preview_panel.setEnabled(False)
         self.record_display.clear()
         self.sample_record_path = ""
-        self._set_validation_status("Select a representative record inside the database folder.", "idle")
+        message = error.partition("\n")[0].strip() or "Could not inspect the selected recording."
+        self._set_validation_status(message, "error")
+        QMessageBox.critical(self, "Unable to inspect record", message)
 
     def _scan_finished(self) -> None:
         self.scan_running = False
         self._set_scan_controls_enabled(True)
-        if self.overlay.isVisible():
-            self.overlay.hide()
+        self.overlay.hide()
 
     def _set_scan_controls_enabled(self, enabled: bool) -> None:
         self.cancel_button.setEnabled(enabled)
@@ -441,14 +448,19 @@ class OtherDatabaseMappingDialog(QDialog):
         return f"Known recordings ({patterns});;All files (*.*)"
 
     def _scan_loaded(self, scan_result: ConversionContext) -> None:
-        self.scan_result = scan_result
-        self.conversion_context = None
-        self.validation_result = None
-        self._populate_scan(scan_result)
-        self.inspect_panel.setEnabled(True)
-        self.mapping_panel.setEnabled(True)
-        self.preview_panel.setEnabled(True)
-        self._refresh_preview()
+        try:
+            if not scan_result or not scan_result.records:
+                raise ValueError("No matching recordings were found in the selected database.")
+            self.scan_result = scan_result
+            self.conversion_context = None
+            self.validation_result = None
+            self._populate_scan(scan_result)
+            self.inspect_panel.setEnabled(True)
+            self.mapping_panel.setEnabled(True)
+            self.preview_panel.setEnabled(True)
+            self._refresh_preview()
+        except Exception as exc:
+            self._scan_failed(str(exc) or type(exc).__name__)
 
     def _populate_scan(self, scan_result: ConversionContext) -> None:
         sample = scan_result.sample_record

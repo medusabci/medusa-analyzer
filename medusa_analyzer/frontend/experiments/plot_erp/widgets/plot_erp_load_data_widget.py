@@ -4,6 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from medusa_analyzer.frontend.widgets.plot_workflow.load_data_widget import PlotWorkflowLoadDataWidget
+from medusa_analyzer.frontend.widgets.plots.epoch_data import _load_epoch_file
 from medusa_analyzer.frontend.widgets.plots.recording_ids import normalize_recording_id
 
 
@@ -24,16 +25,24 @@ class PlotERPLoadDataWidget(PlotWorkflowLoadDataWidget):
         allowed_extensions = {str(ext).lower() for ext in self.config.get("allowed_extensions", [])}
         segmented_path = derivatives_path / "segmented"
         if not segmented_path.is_dir():
-            return []
+            raise ValueError("Missing segmented folder. Plot ERP requires segmented epochs in derivatives/segmented.")
         files = []
         for file_path in segmented_path.rglob("*"):
             stem = file_path.stem
-            if not file_path.is_file() or "_band-" not in stem or "_segment-" not in stem:
+            if "_param-" in stem or "_band-" not in stem or "_segment-" not in stem:
                 continue
             if allowed_extensions and file_path.suffix.lower() not in allowed_extensions:
                 continue
-            files.append(str(file_path))
+            if file_path.is_file() and file_path.stat().st_size:
+                files.append(str(file_path))
+        if not files:
+            raise ValueError("No segmented epochs found. Check the segmented folder for files "
+                             "with _band- and _segment- in their names.")
         return sorted(files)
+
+    def _validate_plot_input(self, config_data: dict[str, Any], sample: Path) -> None:
+        if not self._check_sample(sample, _load_epoch_file):
+            raise ValueError(f"Could not read the epoch signal and time vector from {sample.name}.")
 
     def _build_metadata(self, derivatives_path: Path, config_path: Path, config_data: dict[str, Any],
         channel_names: list[str], feature_files: list[str]) -> dict[str, Any]:
@@ -57,11 +66,6 @@ class PlotERPLoadDataWidget(PlotWorkflowLoadDataWidget):
             if "_band-" in stem and "_segment-" in stem:
                 recordings.append(normalize_recording_id(str(path), ignored_prefixes))
         return sorted({recording for recording in recordings if recording})
-
-    def can_continue(self) -> bool:
-        return (super().can_continue()
-            and bool(self.state.get(self.data_files_state_key()))
-            and bool(self.state.get("plot_features_recordings")))
 
 
 __all__ = ["PlotERPLoadDataWidget"]

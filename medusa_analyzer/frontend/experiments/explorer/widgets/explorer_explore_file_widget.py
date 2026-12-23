@@ -70,7 +70,7 @@ class ExplorerExploreFileWidget(QWidget):
 
     @Slot(str)
     def _load_error(self, message):
-        detail = message.splitlines()[0] if message else "Unknown error"
+        detail = message.partition("\n")[0].strip() or "Invalid MEDUSA recording."
         QMessageBox.critical(self, "Load Error", f"Could not load file:\n{detail}")
 
     @Slot(object)
@@ -82,11 +82,14 @@ class ExplorerExploreFileWidget(QWidget):
 
     def load_recording(self, recording: Recording) -> None:
         """Inicializa y emebe el inspector utilizando el objeto Recording."""
+        if not isinstance(recording, Recording) or not recording.data:
+            raise ValueError("The selected file contains no recording data.")
+        inspector = RecordingInspectorWindow(recording)
         if self.inspector_window is not None:
             self.main_layout.removeWidget(self.inspector_window)
             self.inspector_window.deleteLater()
 
-        self.inspector_window = RecordingInspectorWindow(recording)
+        self.inspector_window = inspector
         self.inspector_window.setWindowFlags(Qt.Widget)
         self.inspector_window.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
