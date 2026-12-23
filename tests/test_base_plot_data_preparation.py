@@ -183,7 +183,7 @@ class BasePlotDataPreparationTests(unittest.TestCase):
             self.assertEqual(absolute_data.groups[0].observations, [])
             self.assertEqual(relative_data.groups[0].observations, [])
 
-    def test_between_subject_observations_are_recordings_after_channel_and_subject_average(self):
+    def test_between_subject_observations_average_recordings_for_each_subject(self):
         with TemporaryDirectory() as tmp_dir:
             derivatives = Path(tmp_dir) / "derivatives"
             rec_1 = _recording_id("ses-01")
@@ -207,9 +207,9 @@ class BasePlotDataPreparationTests(unittest.TestCase):
             prepared = BasePlot.prepare_grouped_plot_data(state, "mean", "alpha", [0, 1])
             observations = prepared.groups[0].observations
 
-            self.assertEqual(prepared.observation_unit, "recording")
-            self.assertEqual([observation.id for observation in observations], [rec_1, rec_2])
-            np.testing.assert_allclose([float(observation.values) for observation in observations], [6.0, 10.0])
+            self.assertEqual(prepared.observation_unit, "subject")
+            self.assertEqual([observation.id for observation in observations], ["sub-01", "sub-02"])
+            np.testing.assert_allclose([float(observation.values) for observation in observations], [4.0, 12.0])
 
     def test_prepared_data_is_consumed_by_violin_scatter_and_psd_with_group_colors(self):
         with TemporaryDirectory() as tmp_dir:

@@ -118,7 +118,7 @@ class PlotERPTests(unittest.TestCase):
             self.assertTrue(data_index.has_band("broadband"))
             self.assertTrue(data_index.has_band("alpha"))
 
-    def test_between_subject_epoch_data_uses_recordings_as_observations(self):
+    def test_between_subject_epoch_data_averages_recordings_for_each_subject(self):
         with TemporaryDirectory() as tmp_dir:
             derivatives = Path(tmp_dir) / "derivatives"
             rec_1 = _recording_id("ses-01")
@@ -149,11 +149,11 @@ class PlotERPTests(unittest.TestCase):
 
             prepared = prepare_grouped_epoch_data(state, "broadband", [0, 1])
 
-            self.assertEqual(prepared.observation_unit, "recording")
-            self.assertEqual([observation.id for observation in prepared.groups[0].observations], [rec_1, rec_2])
+            self.assertEqual(prepared.observation_unit, "subject")
+            self.assertEqual([observation.id for observation in prepared.groups[0].observations], ["sub-01", "sub-02"])
             np.testing.assert_allclose(prepared.groups[0].observations[0].times, [-100.0, 0.0])
-            np.testing.assert_allclose(prepared.groups[0].observations[0].values, [4.0, 6.0])
-            np.testing.assert_allclose(prepared.groups[0].observations[1].values, [12.0, 14.0])
+            np.testing.assert_allclose(prepared.groups[0].observations[0].values, [6.0, 8.0])
+            np.testing.assert_allclose(prepared.groups[0].observations[1].values, [10.0, 12.0])
 
     def test_plot_erp_plot_draws_group_color_and_ci(self):
         with TemporaryDirectory() as tmp_dir:
