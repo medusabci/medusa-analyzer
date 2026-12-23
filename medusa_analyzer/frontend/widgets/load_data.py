@@ -160,6 +160,8 @@ class LoadDataWidget(QScrollArea):
 
     def _run_action(self, action: LoadDataAction) -> None:
         """Select data and run the action's worker call."""
+        if not self.action_buttons[action.id].isEnabled():
+            return
         ## Llamamos  al selector definido para esa acción. Puede abrir un diálogo de ficheros o de carpeta.
         selection = action.select(self)
         if selection is None:
@@ -174,9 +176,13 @@ class LoadDataWidget(QScrollArea):
         # Guardamos la selección anterior para usarla luego en _loaded, por ejemplo para contar
         # archivos y extraer task de los nombres.
         self._selected_source = selection
-        worker_call = action.build_call(selection) # definimos la función, args y kwargs del worker
         self.metadata_panel.hide() # ocultamos panel mientras se procesa la nueva carga
         self.changed.emit()
+        try:
+            worker_call = action.build_call(selection)
+        except Exception as exc:
+            self._failed(str(exc))
+            return
         self._set_action_buttons_enabled(False) # desactivamos botones
         # Mostramos el overlay del progreso son la función y argumentos preparados en worker_call
         self.overlay.start_process(action.overlay_text)
@@ -185,7 +191,7 @@ class LoadDataWidget(QScrollArea):
         worker = Worker(worker_call.function, *worker_call.args, **worker_call.kwargs)
         worker.signals.progress.connect(self.overlay.progress.setValue)
         worker.signals.logging.connect(self.overlay.add_log_message)
-        worker.signals.result.connect(self._loaded)
+        worker.signals.result.connect(self._handle_load_result)
         worker.signals.error.connect(self._failed)
         worker.signals.finished.connect(self._finished_loading)
         self.runner.start(worker) # lanza el worker en segundo plano
@@ -215,6 +221,15 @@ class LoadDataWidget(QScrollArea):
         del selection
         return dict(results)
 
+    def _handle_load_result(self, results) -> None:
+        # Qt delivers this on the GUI thread, outside the worker's exception handler.
+        try:
+            if not results:
+                raise ValueError("No compatible recordings were found.")
+            self._loaded(results)
+        except Exception as exc:
+            self._failed(str(exc) or type(exc).__name__)
+
     def _loaded(self, results: list[dict] | dict[str, Any]) -> None:
         """Recibe el resultado del loader, guarda el estado y pinta el panel de metadata."""
 
@@ -226,6 +241,8 @@ class LoadDataWidget(QScrollArea):
             selected_paths = [str(self._selected_source)]
 
         metadata = dict(self.metadata_builder(results, self._selected_source) or {})
+        if not metadata:
+            raise ValueError("No recording metadata could be loaded.")
 
         self.state["input_data"] = selected_paths
         self.state.pop("loader_results", None)
@@ -237,16 +254,21 @@ class LoadDataWidget(QScrollArea):
 
     def _failed(self, error: str) -> None:
         """Se ejecuta cuando la carga de datos falla."""
-        message = error.splitlines()[0] or "Unknown error while loading data."
-        self._clear_loaded_state()
+        message = error.partition("\n")[0].strip() or "Unknown error while loading data."
         self.overlay.hide()
+        self.metadata_panel.hide()
+        self._clear_loaded_state()
         self.status_label.set_status("error", message)
+        self.changed.emit()
         QMessageBox.critical(self.window(), "Error loading data", message)
 
     def _finished_loading(self) -> None:
         """Se ejecuta al final, tanto si hubo exito como error."""
-        self.overlay.close_button.show()
+        if not self.overlay.isHidden():
+            self.overlay.progress.setValue(100)
+            self.overlay.finish_process()
         self._set_action_buttons_enabled(True)
+        self.changed.emit()
 
     def _show_metadata(self, metadata: dict[str, Any]) -> None:
         """Pinta en el panel cualquier diccionario plano de metadatos."""

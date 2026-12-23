@@ -183,6 +183,8 @@ def load_converter_source(input_data: Path|List[Path], validation_type: str, ext
     log_callback(rf"Analysing input data...", "")
 
     if validation_type == 'studio':
+        if not input_data.is_dir():
+            raise ValueError(f"MEDUSA Studio folder does not exist: {input_data}")
         # Iterar de forma recursiva buscando solo archivos con las extensiones indicadas
         files = discover_source_files(input_data, extensions)
         if not files:
@@ -194,12 +196,28 @@ def load_converter_source(input_data: Path|List[Path], validation_type: str, ext
         valid_files = inspect_converter_source(files, validation_type, input_data, progress_callback, log_callback)
     else:
         files = input_data
+        for path in files:
+            if not path.is_file():
+                raise ValueError(f"Recording file not found: {path}")
+            if extensions and path.suffix.lower() not in extensions:
+                raise ValueError(f"Unsupported recording file: {path.name}")
         valid_files = inspect_converter_source(files, validation_type, None, progress_callback, log_callback)
 
     if not valid_files:
         error_msg = rf"From a total number of {len(files)} files, none of them were valid. Please check that you have recorded them with the proper MEDUSA version (≥2026)."
         log_callback(error_msg, "error")
         raise Exception(error_msg)
+
+    # File names alone cannot distinguish a recording from an unrelated JSON file.
+    from medusa.core import Recording
+    sample = valid_files[0]
+    log_callback(f"Checking recording {sample.name}...", "info")
+    try:
+        recording = Recording.load(str(sample))
+    except Exception as exc:
+        raise ValueError(f"Could not read {sample.name} as a MEDUSA recording. {exc}") from exc
+    if not recording.data:
+        raise ValueError(f"No recording data found in {sample.name}.")
 
     progress_callback(95)
     log_callback(rf"Successfully validated input data","")

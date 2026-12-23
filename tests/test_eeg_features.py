@@ -2,7 +2,7 @@ import json
 import unittest
 from pathlib import Path
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QLabel
 
 from medusa_analyzer.frontend.experiments.eeg.widgets.eeg_features_widget import (
     EEGFeaturesWidget,
@@ -41,6 +41,14 @@ def _loaded_state() -> dict:
 
 
 class EEGFeaturesWidgetTests(unittest.TestCase):
+    def test_connectivity_sections_are_amplitude_and_phase(self):
+        widget = EEGFeaturesWidget({}, _eeg_defaults(), _loaded_state())
+        self.addCleanup(widget.close)
+        tabs = widget.category_tabs
+        panel = next(tabs.widget(i) for i in range(tabs.count()) if tabs.tabText(i) == "Connectivity features")
+        self.assertEqual([label.text() for label in panel.findChildren(QLabel, "subgroupTitle")],
+                         ["Amplitude connectivity", "Phase connectivity"])
+
     def test_iac_is_unavailable_even_when_restoring_an_old_selection(self):
         state = _loaded_state()
         state.update(selected_features=["iac", "aec", "degree"], graph_sources=["iac", "aec"],

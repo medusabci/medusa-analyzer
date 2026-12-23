@@ -421,11 +421,6 @@
                 "checked_by_default": false
               }
             ]
-          },
-          {
-            "id": "coherence",
-            "title": "Coherence connectivity",
-            "features": []
           }
         ]
       },

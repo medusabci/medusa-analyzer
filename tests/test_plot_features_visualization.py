@@ -8,7 +8,7 @@ from PySide6.QtTest import QTest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
+from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QScrollArea
 
 from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
 from medusa_analyzer.frontend.widgets.plots import base_plot
@@ -330,6 +330,32 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             self.assertEqual(source.currentData(), "aec")
             widget.close()
 
+    def test_full_network_features_hide_channels_and_ignore_saved_subsets(self):
+        path = Path(visualization_module.__file__).parents[1] / "defaults.json"
+        features = ["aec", "pli", "plv", "wpli"]
+        state = {
+            "derivatives_path": "unused", "channel_names": ["Fz", "Cz", "Pz"],
+            "plot_selected_features": features + ["psd"],
+            "plot_feature_configs": {key: {"selected_channels": [1]} for key in features + ["psd"]},
+        }
+        widget = PlotFeaturesVisualizationWidget({}, json.loads(path.read_text(encoding="utf-8")), state)
+        self.addCleanup(widget.close)
+        widget.show()
+        for feature in features:
+            tab = widget.feature_tabs[feature]
+            widget.tabs.setCurrentWidget(tab["page"])
+            self.assertTrue(tab["band_combo"].isVisible())
+            self.assertFalse(tab["channel_table"].isVisible())
+            self.assertFalse(tab["channel_note"].isVisible())
+            for control in tab["page"].findChildren(QLabel) + tab["page"].findChildren(QPushButton):
+                if control.text() in ("Channels", "Clear", "Select all", "Average all"):
+                    self.assertFalse(control.isVisible())
+            self.assertEqual(state["plot_feature_configs"][feature]["selected_channels"], [0, 1, 2])
+        widget.tabs.setCurrentWidget(widget.feature_tabs["psd"]["page"])
+        self.assertTrue(widget.feature_tabs["psd"]["channel_table"].isVisible())
+        self.assertEqual(state["plot_feature_configs"]["psd"]["selected_channels"], [1])
+        self.assertTrue(widget.can_continue())
+
     def test_connectivity_views(self):
         import numpy as np
         from medusa_analyzer.frontend.widgets.plots.connectivity_plot import strongest_links
@@ -361,7 +387,6 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             for feature in ("aec", "iac", "plv", "pli", "wpli"):
                 plots = widget._available_plots_for_feature(feature)
                 self.assertTrue({"violin", "scatter"}.isdisjoint(p["id"] for p in plots))
-            widget._select_channels(tab["channel_table"], [0, 1, 2])
             for view in ("heatmap", "scalp", "circle"):
                 combo = tab["plot_combo"]
                 combo.setCurrentIndex(combo.findData("connectivity_" + view))
@@ -371,10 +396,9 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 tab["canvas"].draw()
                 ax = tab["figure"].axes[0]
                 self.assertEqual(ax.get_title(), "Rest", [t.get_text() for t in ax.texts])
-                if view == "heatmap":
-                    self.assertEqual(ax.get_xticklabels()[-1].get_color(), "#aaaaaa")
-                else:
-                    self.assertEqual(ax.texts[-1].get_color(), "#aaaaaa")
+                labels = ax.get_xticklabels() if view == "heatmap" else ax.texts
+                self.assertEqual([label.get_text() for label in labels], state["channel_names"])
+                self.assertTrue(all(label.get_color() != "#aaaaaa" for label in labels))
 
             path = Path(folder) / "network.png"
             tab["last_export"].update(width=6, height=4, dpi=120, path=str(path))

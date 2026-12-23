@@ -25,6 +25,9 @@ from medusa_analyzer.frontend.widgets.plots import (BasePlot, ConnectivityPlot, 
     PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot)
 
 
+_FULL_NETWORK_FEATURES = {"aec", "pli", "plv", "wpli"}
+
+
 @dataclass(frozen=True)
 class _PlotRequest:
     """Only inputs affecting the numerical data, independent of display options."""
@@ -251,6 +254,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             channel_table.horizontalHeader().setSectionResizeMode(column, channel_table.horizontalHeader().ResizeMode.Stretch)
         self._fit_table_height_to_contents(channel_table)
         general_layout.addWidget(channel_table)
+        if feature_id in _FULL_NETWORK_FEATURES:
+            for control in (channel_title, average_all_button, clear_channels_button, channel_note, channel_table):
+                control.hide()
 
         band_label = QLabel("Band")
         band_label.setObjectName("panelTitle")
@@ -354,14 +360,12 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 if index >= 0:
                     band_combo.setCurrentIndex(index)
 
-            selected_channels = stored.get("selected_channels")
-            if isinstance(selected_channels, list):
-                self._select_channels(channel_table, [int(channel) for channel in selected_channels if str(channel).isdigit()])
-            else:
-                self._select_channels(channel_table, list(range(len(channels))))
-
-        else:
+        # A previous session may have saved a subset before the selector was hidden.
+        selected_channels = stored.get("selected_channels") if isinstance(stored, dict) else None
+        if feature_id in _FULL_NETWORK_FEATURES or not isinstance(selected_channels, list):
             self._select_channels(channel_table, list(range(len(channels))))
+        else:
+            self._select_channels(channel_table, [int(ch) for ch in selected_channels if str(ch).isdigit()])
 
         self._rebuild_dynamic_controls(feature_id)
         plot_combo.currentIndexChanged.connect(lambda _index, feature=feature_id: self._rebuild_dynamic_controls(feature))
