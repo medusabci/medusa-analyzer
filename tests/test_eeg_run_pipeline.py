@@ -10,6 +10,58 @@ from medusa_analyzer.backend.experiments import eeg_run_pipeline
 
 
 class EEGRunPipelineParameterTests(unittest.TestCase):
+    def test_segment_names_with_different_separators_merge_and_warn(self):
+        epochs = {"full_recording": {
+            "eyes-open": np.ones((1, 3, 2)),
+            "eyes_open": np.full((2, 3, 2), 2),
+            "eyesopen": np.full((1, 3, 2), 3),
+            "eyes-closed": np.zeros((1, 3, 2)),
+        }}
+        logs = []
+        warnings = []
+        merged = eeg_run_pipeline._merge_segment_epochs(
+            epochs, lambda message, role: warnings.append((message, role)), logs, "sub-01")
+
+        self.assertEqual(list(merged["full_recording"]), ["eyes-open", "eyes-closed"])
+        np.testing.assert_array_equal(merged["full_recording"]["eyes-open"][:, 0, 0],
+                                      [1, 2, 2, 3])
+        self.assertEqual(eeg_run_pipeline._segment_label(("full_recording", "eyes-open")), "eyesopen")
+        self.assertEqual(len(warnings), 1)
+        message, role = warnings[0]
+        self.assertEqual(role, "warning")
+        self.assertIn("eyes_open", message)
+        self.assertEqual(logs, ["[WARNING] " + message])
+
+    def test_recording_checkpoint_resumes_partial_outputs_and_checks_events(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "sub-01_eeg.mpl"
+            source.write_text("{}", encoding="utf-8")
+            state = {"output_derivatives_path": str(root),
+                     "metadata": {"sampling_frequency": 250}}
+            recording = {"path": str(source), "relative_path": source.name, "datatype": "eeg"}
+            preprocessed = root / "preprocessed.json"
+            metric = root / "metric.json"
+
+            checkpoint = eeg_run_pipeline._RecordingCheckpoint(state, recording)
+            checkpoint.write_output(preprocessed, {"signal": []})
+
+            resumed = eeg_run_pipeline._RecordingCheckpoint(state, recording)
+            self.assertFalse(resumed.is_complete())
+            resumed.write_output(preprocessed, {"signal": [1]})
+            resumed.write_output(metric, {"param": [1]})
+            resumed.complete([])
+
+            completed = eeg_run_pipeline._RecordingCheckpoint(state, recording)
+            self.assertTrue(completed.is_complete())
+            metric.unlink()
+            self.assertFalse(completed.is_complete())
+
+            events_path = root / "sub-01_events.tsv"
+            events_path.write_text("onset\tduration\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "input or pipeline configuration changed"):
+                eeg_run_pipeline._RecordingCheckpoint(state, recording)
+
     def test_graph_complexity_handles_zero_diagonal_and_missing_edges(self):
         for weight in (0., 0.5):
             matrix = np.array([[0., 1., weight], [1., 0., 0.2], [weight, 0.2, 0.]])
