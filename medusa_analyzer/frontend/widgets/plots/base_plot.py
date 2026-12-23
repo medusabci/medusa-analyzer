@@ -93,7 +93,6 @@ class PlotDataIndex:
         self.ignored_recording_prefixes = ignored_recording_prefixes
         self._records_by_key: dict[tuple[str, str, str, str], list[_ParameterRecord]] = {}
         self._loaded_by_path = ArrayCache(128 * 1024**2)
-        self._iac_matrices: dict[Path, PreparedValue] = {}
         self.cancel_event = None
         self.iac_progress = None
         self._band_tokens_by_feature: dict[str, set[str]] = defaultdict(set)
@@ -130,6 +129,7 @@ class PlotDataIndex:
 
     def values_for(self, feature_id: str, band_id: str, subject_id: str, recording_id: str,
         selected_channels: list[int], channel_count: int, *, matrix=False) -> list[PreparedValue]:
+        self.check_cancelled()
         feature_tokens = _feature_tokens(feature_id)
         band_token = _token(band_id)
         subject_key = _normalize_subject_id(subject_id)
@@ -139,25 +139,16 @@ class PlotDataIndex:
         for feature_token in feature_tokens:
             key = (feature_token, band_token, subject_key, recording_key)
             for record in self._records_by_key.get(key, []):
-                if matrix and feature_token == "iac" and record.path.suffix.lower() == ".json":
-                    if record.path not in self._iac_matrices:
-                        if record.path.stat().st_size > 8 * 1024**2:
-                            self._iac_matrices[record.path] = _stream_iac_matrix(
-                                record.path, channel_count, self.cancel_event, progress=self.iac_progress)
-                        else:
-                            raw = _load_parameter_file(record.path)
-                            reduced = _connectivity_matrix(raw.values, feature_id, channel_count) if raw else None
-                            if reduced is None:
-                                continue
-                            self._iac_matrices[record.path] = reduced
-                    values.append(self._iac_matrices[record.path])
-                    continue
-                loaded = self._load(record.path)
-                if loaded is None:
-                    continue
+                self.check_cancelled()
+                cache_key = (record.path, feature_id, channel_count, matrix)
                 if matrix:
-                    reduced = _connectivity_matrix(loaded.values, feature_id, channel_count)
+                    reduced = self._loaded_by_path.get_or_load(cache_key, lambda: self._load_matrix(
+                        record.path, feature_id, channel_count))
                 else:
+                    loaded = self._loaded_by_path.get_or_load(cache_key, lambda: _load_channel_data(
+                        record.path, feature_id, channel_count))
+                    if loaded is None:
+                        continue
                     reduced = _reduce_loaded_parameter(loaded, feature_id, selected_channels, channel_count)
                 if reduced is not None:
                     values.append(reduced)
@@ -178,8 +169,15 @@ class PlotDataIndex:
     def normalize_recording_id(self, value: Any) -> str:
         return _normalize_recording_id(value, self.ignored_recording_prefixes)
 
-    def _load(self, path: Path) -> _LoadedParameter | None:
-        return self._loaded_by_path.get_or_load(path, lambda: _load_parameter_file(path))
+    def check_cancelled(self) -> None:
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise CancelledError()
+
+    def _load_matrix(self, path: Path, feature_id: str, channel_count: int) -> PreparedValue | None:
+        if feature_id == "iac" and path.suffix.lower() == ".json" and path.stat().st_size > 8 * 1024**2:
+            return _stream_iac_matrix(path, channel_count, self.cancel_event, progress=self.iac_progress)
+        raw = _load_parameter_file(path)
+        return _connectivity_matrix(raw.values, feature_id, channel_count) if raw else None
 
 
 class BasePlot(ABC):
@@ -665,6 +663,29 @@ def _as_float_array(value: Any) -> np.ndarray | None:
     except (TypeError, ValueError):
         return None
     return array if array.size else None
+
+
+def _load_channel_data(path: Path, feature_id: str, channel_count: int) -> _LoadedParameter | None:
+    """Cache per-channel values or spectra instead of retaining every epoch."""
+    loaded = _load_parameter_file(path)
+    if loaded is None or not channel_count or feature_id in _CONNECTIVITY_FEATURES:
+        return loaded
+    values, freqs = loaded.values, loaded.freqs
+    if graph_metric_id(feature_id) in GLOBAL_METRICS:
+        return loaded
+    if channel_count not in values.shape:
+        return loaded
+    # Match the last channel/frequency axes used by the normal reducers.
+    keep = {max(i for i, size in enumerate(values.shape) if size == channel_count)}
+    if freqs is not None:
+        if freqs.ndim != 1 or freqs.size == channel_count or freqs.size not in values.shape:
+            return loaded
+        keep.add(max(i for i, size in enumerate(values.shape) if size == freqs.size))
+    axes = tuple(i for i in range(values.ndim) if i not in keep)
+    # With missing samples, averaging epochs first would change their weights.
+    if not axes or not np.isfinite(values).all():
+        return loaded
+    return _LoadedParameter(values.mean(axis=axes), freqs)
 
 
 def _reduce_loaded_parameter(loaded: _LoadedParameter, feature_id: str, selected_channels: list[int],

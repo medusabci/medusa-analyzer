@@ -31,15 +31,22 @@ class ConnectivityPlot(BasePlot):
         self.view = view
 
     def prepare_grouped_data(self, state, feature_id, band_id, selected_channels, data_index=None):
-        self.labels = _channel_names(state)
-        self.active = np.isin(np.arange(len(self.labels)), selected_channels)
+        self.set_channels(_channel_names(state), selected_channels)
         return _prepare_grouped_plot_data(state, feature_id, band_id, selected_channels,
                                           data_index, matrix=True)
 
-    def load_prepared_data(self, data):
-        self.load_data([(group.name, _nanmean_axis(
+    def set_channels(self, labels, selected_channels):
+        self.labels = labels
+        self.active = np.isin(np.arange(len(labels)), selected_channels)
+
+    @staticmethod
+    def group_matrices(data):
+        return [(group.name, _nanmean_axis(
             np.stack([obs.values for obs in group.observations]), 0) if group.observations else None)
-            for group in data.groups])
+            for group in data.groups]
+
+    def load_prepared_data(self, data):
+        self.load_data(self.group_matrices(data))
 
     def load_data(self, groups):
         percent = self.plot_params.get("keep_percent", 100)

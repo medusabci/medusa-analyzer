@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from medusa_analyzer.graph_metrics import CONNECTIVITY_IDS, GLOBAL_METRICS, GRAPH_METRICS, graph_metric_id
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from copy import copy, deepcopy
+from dataclasses import dataclass
 from threading import Event
 from pathlib import Path
 from typing import Any
@@ -15,15 +16,48 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
     QWidget)
 
+from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
 from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
-from medusa_analyzer.frontend.widgets.plots import BasePlot, ConnectivityPlot, GraphComparisonPlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
+from medusa_analyzer.frontend.widgets.plots import (BasePlot, ConnectivityPlot, GraphComparisonPlot,
+    PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot)
+
+
+@dataclass(frozen=True)
+class _PlotRequest:
+    """Only inputs affecting the numerical data, independent of display options."""
+    series: dict[str, tuple[str, str]]
+    channels: tuple[int, ...]
+    matrix: bool
+
+    def prepare(self, state: dict, index: PlotDataIndex):
+        # Worker thread. The index shares only the file lookup and bounded array cache.
+        data = {}
+        for name, (feature_id, band) in self.series.items():
+            index.check_cancelled()
+            grouped = _prepare_grouped_plot_data(state, feature_id, band, list(self.channels),
+                                                 index, matrix=self.matrix)
+            index.check_cancelled()
+            if self.matrix:
+                return ConnectivityPlot.group_matrices(grouped)
+            data[name] = grouped
+        return data
+
+
+@dataclass
+class _PlotJob:
+    feature_id: str
+    request: _PlotRequest
+    cancel: Event
+    progress: dict
+    future: Future
 
 
 class PlotFeaturesVisualizationWidget(QScrollArea):
     changed = Signal()
+    preparation_progress = Signal(int)
 
     def __init__(self, experiment_info: dict, defaults: dict, state: dict):
         del experiment_info
@@ -40,12 +74,15 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         self._draw_timer = QTimer(self)
         self._draw_timer.setSingleShot(True)
         self._draw_timer.timeout.connect(self._draw_current_feature)
-        self._iac_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plot-iac")
-        self._iac_timer = QTimer(self)
-        self._iac_timer.timeout.connect(self._check_iac)
-        self._iac_job = None
-        self._iac_progress = {}
-        self._iac_ready = set()
+        self._plot_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="plot-features")
+        self.destroyed.connect(lambda _obj=None, pool=self._plot_pool:
+                               pool.shutdown(wait=False, cancel_futures=True))
+        self._job_timer = QTimer(self)
+        self._job_timer.setInterval(30)
+        self._job_timer.timeout.connect(self._check_plot)
+        self._plot_job: _PlotJob | None = None
+        self._prepared_request: _PlotRequest | None = None
+        self._prepared_data = None
 
         self.setWidgetResizable(True)
         self.setFrameShape(QFrame.Shape.NoFrame)
@@ -74,6 +111,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         root.addWidget(self.status_label)
 
         self._refresh_from_state()
+        self._schedule_current_feature_draw()
 
     def _refresh_from_state(self) -> None:
         """Reconstruye las tabs a partir de las features seleccionadas."""
@@ -89,9 +127,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         selected_features = list(dict.fromkeys(graph_metric_id(f) for f in selected_features))
         self._selected_metrics = selected_features
 
-        self._draw_timer.stop()
-        self._cancel_iac()
-        self._iac_ready.clear()
+        self._cancel_plot()
+        self._prepared_request = None
+        self._prepared_data = None
         for tab in self.feature_tabs.values():
             tab["page"].deleteLater()
         self.feature_tabs.clear()
@@ -105,10 +143,12 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             if feature_id not in selected_features:
                 stored_configs.pop(feature_id, None)
 
-        for feature_id in selected_features:
+        # Reserve the last step for connecting the active plot to its loader.
+        for number, feature_id in enumerate(selected_features, start=1):
             available_plots = self._available_plots_for_feature(feature_id)
             page = self._build_feature_tab(feature_id, available_plots)
             self.tabs.addTab(page, self._feature_title(feature_id))
+            self.preparation_progress.emit(100 * number // (len(selected_features) + 1))
 
         self._refreshing = False
         for feature_id in selected_features:
@@ -118,7 +158,6 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             self.status_label.set_status("error", "Select at least one feature before configuring plots.")
         else:
             self.status_label.set_status("ready", f"{len(selected_features)} plot tab(s) ready.")
-        self._schedule_current_feature_draw()
 
     def _build_feature_tab(self, feature_id: str, available_plots: list[dict[str, Any]]) -> QWidget:
         """Construye una tab completa: controles a la izquierda y canvas a la derecha."""
@@ -269,6 +308,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         canvas = FigureCanvas(figure)
         canvas.setMinimumHeight(420)
+        export_button.setEnabled(False)
         figure_layout.addWidget(canvas, 1)
         figure_layout.addWidget(export_status)
 
@@ -294,6 +334,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "dynamic_controls": {},
             "figure": figure,
             "canvas": canvas,
+            "loading": LoadingOverlay(canvas),
             "export_status": export_status,
             "export_button": export_button,
             "last_export": {"width": 8.0, "height": 5.0, "dpi": 300, "path": ""},
@@ -429,8 +470,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 if isinstance(value, list) and len(value) == 2:
                     min_input.setText("" if value[0] is None else str(value[0]))
                     max_input.setText("" if value[1] is None else str(value[1]))
-                min_input.textChanged.connect(lambda _text, feature=feature_id: self._edit_plot_text(feature))
-                max_input.textChanged.connect(lambda _text, feature=feature_id: self._edit_plot_text(feature))
+                min_input.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
+                max_input.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
                 row_layout.addWidget(min_input)
                 row_layout.addWidget(max_input)
                 control = (min_input, max_input)
@@ -438,7 +479,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             else:
                 control = QLineEdit()
                 control.setText(str(value))
-                control.textChanged.connect(lambda _text, feature=feature_id: self._edit_plot_text(feature))
+                control.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
                 layout.addWidget(control, row, 1)
 
             if previous == current_plot_id and param_id in ("x_label", "y_label"):
@@ -448,12 +489,6 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
         layout.setColumnStretch(1, 1)
         self._sync_feature_config(feature_id)
-
-    def _edit_plot_text(self, feature_id):
-        # Keep the configuration current, but render only after typing pauses.
-        self._sync_feature_config(feature_id, draw_plot=False)
-        if feature_id == self._current_feature_id():
-            self._draw_timer.start(150)
 
     def _sync_feature_config(self, feature_id: str, emit_changed: bool = True, draw_plot: bool = True) -> None:
         """Lee los controles de una tab, guarda el state y actualiza el canvas."""
@@ -550,78 +585,136 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "visualization": visualization,
         }
 
-        if draw_plot or not plot_id or not selected_band:
-            if feature_id == self._current_feature_id():
-                self._draw_timer.stop()
-            self._draw_feature_plot(feature_id, plot_id, str(selected_band or ""), selected_channels, visualization)
-            tab["canvas"].draw_idle()
-
+        if draw_plot and feature_id == self._current_feature_id():
+            self._schedule_current_feature_draw(200)
         if emit_changed:
             self.changed.emit()
 
-    def _schedule_current_feature_draw(self) -> None:
-        if not self._refreshing:
-            self._cancel_iac()
-            self._draw_timer.start(0)
+    def _schedule_current_feature_draw(self, delay_ms=0) -> None:
+        if self._refreshing:
+            return
+        feature_id = self._current_feature_id()
+        if self._plot_job is not None and self._plot_job.feature_id == feature_id:
+            # A style edit or a connectivity mask can reuse an ongoing read.
+            try:
+                request = self._plot_request(feature_id)
+            except ValueError:
+                request = None
+            if request == self._plot_job.request:
+                self._draw_timer.start(delay_ms)
+                return
+        self._cancel_plot()
+        if feature_id is not None:
+            tab = self.feature_tabs[feature_id]
+            tab["export_button"].setEnabled(False)
+            tab["export_status"].clear()
+            self._draw_timer.start(delay_ms)
+
+    def _cancel_plot(self):
+        self._draw_timer.stop()
+        self._job_timer.stop()
+        # Only the current future is polled. A superseded worker can finish its
+        # current read, but can never publish data or errors to another tab.
+        job, self._plot_job = self._plot_job, None
+        if job is not None:
+            job.cancel.set()
+            job.future.cancel()
+            self.feature_tabs[job.feature_id]["loading"].hide()
+
+    def _plot_request(self, feature_id: str) -> _PlotRequest:
+        config = self.state["plot_feature_configs"][feature_id]
+        plot_id = config["plot_type"]
+        band = config["selected_band"]
+        channels = tuple(config["selected_channels"])
+        if not plot_id:
+            raise ValueError("No compatible plot selected.")
+        if not band:
+            raise ValueError("Select a band before plotting.")
+        if plot_id in ConnectivityPlot.views:
+            # Channel selection masks links after averaging the full matrices.
+            return _PlotRequest({"y": (feature_id, band)}, (), True)
+        if not channels and self.feature_tabs[feature_id]["channel_table"].isEnabled():
+            raise ValueError("Select at least one channel before plotting.")
+        if plot_id == "graph_comparison":
+            series = {self._feature_title(source): (f"{feature_id}_{source}", band)
+                      for source in self._graph_sources(feature_id, band)}
+        else:
+            source = config.get("selected_connectivity")
+            y_id = f"{feature_id}_{source}" if feature_id in GRAPH_METRICS else feature_id
+            series = {"y": (y_id, band)}
+            if plot_id == "scatter":
+                x_id, x_band = self._parse_feature_band_value(config["visualization"].get("x_feature"))
+                if not x_id or not x_band:
+                    raise ValueError("Select an X parameter before plotting.")
+                if x_id in GRAPH_METRICS:
+                    if not source:
+                        raise ValueError("No shared connectivity method for these parameters.")
+                    x_id = f"{x_id}_{source}"
+                series["x"] = (x_id, x_band)
+        return _PlotRequest(series, channels, False)
 
     def _draw_current_feature(self):
+        self._draw_timer.stop()
+        if self._plot_job is not None:
+            self._check_plot()
+            return
         feature_id = self._current_feature_id()
-        if feature_id is not None:
-            self._sync_feature_config(feature_id, emit_changed=False)
+        if feature_id is None:
+            return
+        tab = self.feature_tabs[feature_id]
+        try:
+            request = self._plot_request(feature_id)
+        except ValueError as error:
+            self._finish_plot(feature_id, error=str(error))
+            return
 
-    def _cancel_iac(self):
-        self._iac_timer.stop()
-        if self._iac_job:
-            _, event, future = self._iac_job
-            event.set()
-            future.cancel()
-            self._iac_job = None
-            self.feature_tabs["iac"]["export_status"].clear()
+        if request == self._prepared_request:
+            self._finish_plot(feature_id, self._prepared_data)
+            return
 
-    def _check_iac(self):
-        if self._iac_job and self._iac_progress:
-            self.feature_tabs["iac"]["export_status"].set_status("idle",
-                "Reading {name} ({percent}%)".format(**self._iac_progress))
-        if self._iac_job and self._iac_job[2].done():
-            self._iac_timer.stop()
-            self.feature_tabs["iac"]["export_status"].clear()
-            if self._current_feature_id() == "iac":
-                self._draw_current_feature()
-
-    def _iac_loaded(self, band_id, index):
-        # A first pass reduces only the selected recordings into the shared
-        # matrix cache. Never touch Qt or Matplotlib from the worker.
-        if self._iac_job and self._iac_job[0] != band_id:
-            self._cancel_iac()
-        if band_id in self._iac_ready:
-            return True
-        if self._iac_job and self._iac_job[0] == band_id:
-            future = self._iac_job[2]
-            if not future.done():
-                return False
-            self._iac_job = None
-            self._iac_timer.stop()
-            future.result()
-            self._iac_ready.add(band_id)
-            return True
-        event = Event()
-        worker_index = copy(index)
-        worker_index.cancel_event = event
-        progress = self._iac_progress = {}
-        worker_index.iac_progress = lambda name, percent: progress.update(name=name, percent=percent)
         state = {key: deepcopy(self.state[key]) for key in (
             "analysis_mode", "groups", "plot_selected_subjects", "plot_selected_recordings",
             "data_assignment") if key in self.state}
         state["channel_names"] = self._channel_names()
-        future = self._iac_pool.submit(_prepare_grouped_plot_data, state, "iac", band_id,
-                                       [], worker_index, matrix=True)
-        self._iac_job = (band_id, event, future)
-        self._iac_timer.start(100)
-        return False
+        index = copy(self._data_index_for_state())
+        index.cancel_event = Event()
+        progress = {}
+        index.iac_progress = lambda name, percent: progress.update(name=name, percent=percent)
+        # Keep the existing preview visible for fast cache hits.
+        tab["loading"].setToolTip("")
+        if not tab["figure"].axes:
+            tab["loading"].start("Updating plot…")
+        future = self._plot_pool.submit(request.prepare, state, index)
+        self._plot_job = _PlotJob(feature_id, request, index.cancel_event, progress, future)
+        self._job_timer.start()
+
+    def _check_plot(self):
+        job = self._plot_job
+        if job is None:
+            return
+        if not job.future.done():
+            overlay = self.feature_tabs[job.feature_id]["loading"]
+            if overlay.isHidden():
+                overlay.start("Updating plot…")
+            if job.progress:
+                overlay.message.setText(f"Reading IAC ({job.progress['percent']}%)")
+                overlay.setToolTip(job.progress["name"])
+            return
+        if self._draw_timer.isActive():
+            return
+        self._job_timer.stop()
+        self._plot_job = None
+        try:
+            data = job.future.result()
+        except Exception as error:
+            self._finish_plot(job.feature_id, error=str(error))
+            return
+        self._prepared_request = job.request
+        self._prepared_data = data
+        self._finish_plot(job.feature_id, data)
 
     def hideEvent(self, event):
-        self._draw_timer.stop()
-        self._cancel_iac()
+        self._cancel_plot()
         super().hideEvent(event)
 
     def showEvent(self, event):
@@ -630,94 +723,64 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
     def _current_feature_id(self) -> str | None:
         current_widget = self.tabs.currentWidget()
-        for feature_id, tab in self.feature_tabs.items():
-            if self.tabs.indexOf(current_widget) == self.tabs.indexOf(tab["page"]):
-                return feature_id
-        return None
+        return next((key for key, tab in self.feature_tabs.items() if tab["page"] is current_widget), None)
 
     @publication_style()
-    def _draw_feature_plot(self, feature_id: str, plot_id: str, band_id: str, selected_channels: list[int],
-        visualization: dict[str, Any]) -> None:
+    def _finish_plot(self, feature_id, data=None, error=None):
         tab = self.feature_tabs[feature_id]
+        config = self.state["plot_feature_configs"][feature_id]
         figure = tab["figure"]
         figure.clear()
         ax = figure.add_subplot(111)
-
         try:
-            if not plot_id:
-                self._draw_empty_plot(ax, visualization, "No compatible plot selected.")
-                return
-            if not band_id:
-                self._draw_empty_plot(ax, visualization, "Select a band before plotting.")
-                return
-            if not selected_channels and plot_id not in ConnectivityPlot.views and tab["channel_table"].isEnabled():
-                self._draw_empty_plot(ax, visualization, "Select at least one channel before plotting.")
-                return
-
-            data_index = self._data_index_for_state()
-            if feature_id == "iac" and not self._iac_loaded(band_id, data_index):
-                tab["export_button"].setEnabled(False)
-                self._draw_empty_plot(ax, visualization, "Loading IAC in blocks...")
-                return
-            tab["export_button"].setEnabled(True)
-            if plot_id == "graph_comparison":
-                plot = GraphComparisonPlot(ax, visualization)
-                series = {self._feature_title(source): plot.prepare_grouped_data(
-                    self.state, f"{feature_id}_{source}", band_id, selected_channels, data_index)
-                    for source in self._graph_sources(feature_id, band_id)}
-                if not any(data.has_observations() for data in series.values()):
-                    self._draw_empty_plot(ax, visualization, "No observations for the selected methods.")
-                    return
-                plot.load_data(series)
-                plot.draw()
-                return
-
-            source = tab["source_combo"].currentData()
-            y_id = f"{feature_id}_{source}" if feature_id in GRAPH_METRICS else feature_id
-            if plot_id == "scatter":
-                x_feature_id, x_band_id = self._parse_feature_band_value(visualization.get("x_feature"))
-                if not x_feature_id or not x_band_id:
-                    self._draw_empty_plot(ax, visualization, "Select an X parameter before plotting.")
-                    return
-
-                plot = ScatterPlot(ax, visualization)
-                if x_feature_id in GRAPH_METRICS:
-                    if not source:
-                        self._draw_empty_plot(ax, visualization, "No shared connectivity method for these parameters.")
-                        return
-                    x_feature_id = f"{x_feature_id}_{source}"
-                y_data = plot.prepare_grouped_data(self.state, y_id, band_id, selected_channels, data_index)
-                x_data = plot.prepare_grouped_data(self.state, x_feature_id, x_band_id, selected_channels, data_index)
-                plot.load_prepared_data(y_data, x_data)
-                if not plot._points:
-                    self._draw_empty_plot(ax, visualization, "No paired observations found for this scatter plot.")
-                    return
-                plot.draw(y_data.colors_by_name())
-                return
-
-            if plot_id in ConnectivityPlot.views:
-                plot = ConnectivityPlot(ax, visualization, plot_id)
-            elif plot_id == "psd":
-                plot = PSDPlot(ax, visualization)
-            elif plot_id == "violin":
-                plot = ViolinPlot(ax, visualization)
-            else:
-                self._draw_empty_plot(ax, visualization, f"{plot_id} plotting is not available yet.")
-                return
-
-            prepared_data = plot.prepare_grouped_data(self.state, y_id, band_id, selected_channels, data_index)
-            if not prepared_data.has_observations():
-                self._draw_empty_plot(ax, visualization, "No observations found for this feature, band and selection.")
-                return
-
-            plot.load_prepared_data(prepared_data)
-            plot.draw(prepared_data.colors_by_name())
-        except Exception as error:
-            figure.clear()
-            self._draw_empty_plot(figure.add_subplot(111), visualization, str(error))
+            if error is None:
+                self._draw_feature_plot(ax, config, data)
+        except Exception as exc:
+            error = str(exc)
         finally:
-            if not figure.get_constrained_layout():
-                figure.tight_layout()
+            tab["loading"].hide()
+
+        if error is not None:
+            figure.clear()
+            ax = figure.add_subplot(111)
+            self._draw_empty_plot(ax, config["visualization"], error)
+        if not figure.get_constrained_layout():
+            figure.tight_layout()
+        tab["canvas"].draw_idle()
+        tab["export_button"].setEnabled(error is None)
+
+    def _draw_feature_plot(self, ax, config, data):
+        """Draw prepared data on the Qt thread. No file reads or group reductions here."""
+        plot_id = config["plot_type"]
+        visualization = config["visualization"]
+        if plot_id == "graph_comparison":
+            if not any(series.has_observations() for series in data.values()):
+                raise ValueError("No observations for the selected methods.")
+            plot = GraphComparisonPlot(ax, visualization)
+            plot.load_data(data)
+            plot.draw()
+        elif plot_id in ConnectivityPlot.views:
+            if not any(matrix is not None for _, matrix in data):
+                raise ValueError("No observations found for this feature, band and selection.")
+            plot = ConnectivityPlot(ax, visualization, plot_id)
+            plot.set_channels(self._channel_names(), config["selected_channels"])
+            plot.load_data(data)
+            plot.draw()
+        elif plot_id == "scatter":
+            plot = ScatterPlot(ax, visualization)
+            plot.load_prepared_data(data["y"], data["x"])
+            if not plot._points:
+                raise ValueError("No paired observations found for this scatter plot.")
+            plot.draw(data["y"].colors_by_name())
+        else:
+            plot_class = {"psd": PSDPlot, "violin": ViolinPlot}.get(plot_id)
+            if plot_class is None:
+                raise ValueError(f"{plot_id} plotting is not available yet.")
+            if not data["y"].has_observations():
+                raise ValueError("No observations found for this feature, band and selection.")
+            plot = plot_class(ax, visualization)
+            plot.load_prepared_data(data["y"])
+            plot.draw(data["y"].colors_by_name())
 
     def _draw_empty_plot(self, ax, visualization: dict[str, Any], message: str) -> None:
         title = str(visualization.get("title") or "")
@@ -758,9 +821,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
     def _export_feature_figure(self, feature_id: str) -> None:
         tab = self.feature_tabs[feature_id]
-        if self._draw_timer.isActive() and feature_id == self._current_feature_id():
-            self._draw_timer.stop()
-            self._draw_current_feature()
+        if feature_id != self._current_feature_id() or not tab["export_button"].isEnabled():
+            return
         last_export = tab["last_export"]
         dialog = QDialog(self)
         dialog.setWindowTitle("Export plot")
@@ -1000,6 +1062,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
     def on_step_activated(self) -> None:
         self._refresh_from_state()
+        self._draw_current_feature()
 
     def can_continue(self) -> bool:
         if self.tabs.count() == 0:

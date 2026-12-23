@@ -135,7 +135,7 @@ def create_experiment_page(definition: ExperimentDefinition) -> WorkflowShell:
         widget_class = _resolve_widget_class(definition, step["widget"])
         # Ahora creamos el widget de la clase. Se ejecuta el constructor.
         widget = widget_class(definition.info, definition.defaults, state)
-        steps.append({"id": step["id"], "title": step["title"], "widget": widget})
+        steps.append({**step, "widget": widget})
 
     # Una vez se han creado los widgets de cada paso, se meten dentro de un WorkflowShell, que es un widget grande que
     # contiene todos los pasos. Este Widget grande es el que se registra en el router.

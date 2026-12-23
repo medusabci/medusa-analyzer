@@ -18,7 +18,7 @@ Component Hierarchy:
     └── WorkflowShell (QWidget stage container and workflow coordinator)
         ├── _go_next
         ├── _go_back
-        ├── _activate_current_step
+        ├── _activate_step
         ├── _run_before_next
         ├── _current_step_can_continue
         ├── _visible_step_indices
@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import QEventLoop, Signal
 from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QPushButton, QStackedWidget, QVBoxLayout,
     QWidget)
 from medusa_analyzer.frontend import MAX_CONTENT_WIDTH
@@ -127,6 +127,9 @@ class WorkflowShell(QWidget):
             changed_signal = getattr(widget, "changed", None)
             if changed_signal is not None:
                 changed_signal.connect(self._refresh_navigation)
+            progress_signal = getattr(widget, "preparation_progress", None)
+            if step.get("show_progress_overlay") and progress_signal is not None:
+                progress_signal.connect(self._update_preparation_progress)
         root.addWidget(self.stack, 1)
 
         actions = QHBoxLayout()
@@ -145,7 +148,7 @@ class WorkflowShell(QWidget):
 
         self.overlay = ProgressOverlay(self, show_log=False)
 
-        self._activate_current_step()
+        self._activate_step(self.navigator.current_index())
         self._refresh_navigation()
 
 
@@ -174,8 +177,7 @@ class WorkflowShell(QWidget):
             return
         # Si no estamos en el último paso, avanza al siguiente y actualiza la interfaz.
         next_steps = [index for index in visible_steps if index > current]
-        self.navigator.go_to(next_steps[0]) # Para realmente avanzar, usamos la función del navigator.
-        self._activate_current_step()
+        self._activate_step(next_steps[0])
         self._refresh_navigation()
 
 
@@ -186,36 +188,31 @@ class WorkflowShell(QWidget):
             self.dashboard_requested.emit()
             return
         # Si no estamos en el primer paso, vamos al paso anterior
-        previous_step = previous_steps[-1]
-        self.navigator.go_to(previous_step)
-        # Después, actualizamos el paso actual y los botones
-        self._activate_current_step()
+        self._activate_step(previous_steps[-1])
         self._refresh_navigation()
 
 
-    def _activate_current_step(self) -> None:
-        """Invokes the activation process on the current step widget, displaying an overlay if required."""
-        current_index = self.navigator.current_index()
-        step = self.steps[current_index] if 0 <= current_index < len(self.steps) else {}
+    def _activate_step(self, index: int) -> None:
+        """Cover the transition before the new widget is shown or starts preparing data."""
+        step = self.steps[index]
         show_progress = step.get("show_progress_overlay", False)
-
-        widget = self.navigator.current_widget()
-        on_step_activated = getattr(widget, "on_step_activated", None)
-        if not callable(on_step_activated):
-            return
-
-        if show_progress:
-            self.overlay.start_process("Preparing data...")
-            self.overlay.progress.setValue(10)
-            QApplication.processEvents()
-            try:
+        try:
+            if show_progress:
+                self.overlay.start_process(f"Preparing {step['title'].lower()}...")
+                self.overlay.repaint()
+            self.navigator.go_to(index)
+            on_step_activated = getattr(step["widget"], "on_step_activated", None)
+            if callable(on_step_activated):
                 on_step_activated()
-                self.overlay.progress.setValue(100)
-                QApplication.processEvents()
-            finally:
+            if show_progress:
+                self._update_preparation_progress(100)
+        finally:
+            if show_progress:
                 self.overlay.hide()
-        else:
-            on_step_activated()
+
+    def _update_preparation_progress(self, percent: int) -> None:
+        self.overlay.progress.setValue(percent)
+        QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents)
 
     def _run_before_next(self) -> bool:
         """Executes the pre-transition action on the active step widget, verifying if transition is allowed (indicated
