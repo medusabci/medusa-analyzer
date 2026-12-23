@@ -2,6 +2,8 @@ import json
 import unittest
 from pathlib import Path
 
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QLabel
 
 from medusa_analyzer.frontend.experiments.eeg.widgets.eeg_features_widget import (
@@ -41,6 +43,27 @@ def _loaded_state() -> dict:
 
 
 class EEGFeaturesWidgetTests(unittest.TestCase):
+    def test_metric_description_toggles_the_checkbox_and_respects_disabled_state(self):
+        app = QApplication.instance() or QApplication([])
+        state = _loaded_state()
+        widget = EEGFeaturesWidget({}, _eeg_defaults(), state)
+        self.addCleanup(widget.close)
+        widget.show()
+        app.processEvents()
+        feature_id = "median_frequency"
+        checkbox = widget.checkboxes[feature_id]
+        description = next(label for label in checkbox.parentWidget().findChildren(QLabel, "muted")
+                           if label.text() == checkbox.toolTip())
+        initial = checkbox.isChecked()
+
+        for checked in (not initial, initial):
+            QTest.mouseClick(description, Qt.MouseButton.LeftButton)
+            self.assertEqual(checkbox.isChecked(), checked)
+            self.assertEqual(feature_id in state["selected_features"], checked)
+        checkbox.setEnabled(False)
+        QTest.mouseClick(description, Qt.MouseButton.LeftButton)
+        self.assertEqual(checkbox.isChecked(), initial)
+
     def test_connectivity_sections_are_amplitude_and_phase(self):
         widget = EEGFeaturesWidget({}, _eeg_defaults(), _loaded_state())
         self.addCleanup(widget.close)

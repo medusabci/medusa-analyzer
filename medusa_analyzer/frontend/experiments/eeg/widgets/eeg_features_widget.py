@@ -14,6 +14,7 @@ from medusa_analyzer.frontend.widgets import FeatureItem, FeaturesWidget
 
 
 class EEGFeaturesWidget(FeaturesWidget):
+    _clickable_feature_descriptions = True
     _absolute_band_power_feature_id = "absolute_band_power"
     _relative_band_power_feature_id = "relative_band_power"
     _psd_feature_id = "psd"

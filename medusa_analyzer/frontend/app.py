@@ -14,6 +14,7 @@ from medusa_analyzer.frontend.experiments import create_experiment_page, discove
 from medusa_analyzer.frontend.worker import TaskRunner, Worker
 from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.router import Router
+from medusa_analyzer.frontend.scroll_wheel import ScrollWheelFilter
 from medusa_analyzer.frontend.splash import SplashScreen
 from medusa_analyzer.frontend.window_theme import apply_windows_title_bar_theme
 
@@ -192,6 +193,8 @@ def run() -> int:
         bool(getattr(sys, "frozen", False)), sys.executable, Path.cwd(), log_path)
     _configure_windows_app_id()
     app = QApplication.instance() or QApplication(sys.argv)
+    wheel_filter = ScrollWheelFilter(app)
+    app.installEventFilter(wheel_filter)
     app.setApplicationName("Medusa Analyzer") # Ponemos el nombre de la aplicación
     app.setOrganizationName("Medusa BCI")
     # Icono de toda la aplicación

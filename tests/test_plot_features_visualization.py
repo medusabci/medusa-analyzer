@@ -309,6 +309,43 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
         self.assertFalse(any(isinstance(c, PolyCollection) for c in ax.collections))
         self.assertEqual(len(ax.lines), 4)
 
+    def test_scatter_x_label_follows_parameter_and_band_until_edited(self):
+        path = Path(visualization_module.__file__).parents[1] / "defaults.json"
+        defaults = json.loads(path.read_text(encoding="utf-8"))
+        with TemporaryDirectory() as folder:
+            for feature, band in (("mean", "alpha"), ("variance", "alpha"), ("variance", "beta")):
+                _write_param(Path(folder), "sub-01", "ses-01", feature, band, [[1.0, 2.0]])
+            state = {
+                "derivatives_path": folder, "analysis_mode": "within",
+                "plot_selected_features": ["mean", "variance"], "plot_selected_subjects": ["sub-01"],
+                "channel_names": ["Fz", "Cz"],
+                "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+                "plot_features_config": {"experiment_id": "eeg", "preprocessing": {
+                    "selected_frequency_bands": [{"id": "alpha", "title": "Alpha"},
+                                                 {"id": "beta", "title": "Beta"}]}},
+            }
+            widget = PlotFeaturesVisualizationWidget({}, defaults, state)
+            self.addCleanup(widget.close)
+            tab = widget.feature_tabs["mean"]
+            tab["plot_combo"].setCurrentIndex(tab["plot_combo"].findData("scatter"))
+            controls = tab["dynamic_controls"]
+            parameter = controls["x_feature"]["control"]
+            label = controls["x_label"]["control"]
+
+            for value in ("mean|alpha", "variance|alpha", "variance|beta"):
+                index = parameter.findData(value)
+                self.assertGreaterEqual(index, 0)
+                parameter.setCurrentIndex(index)
+                self.wait_for_plot(widget)
+                self.assertEqual(label.text(), parameter.currentText())
+                self.assertEqual(tab["figure"].axes[0].get_xlabel(), parameter.currentText())
+
+            label.setText("Custom X")
+            parameter.setCurrentIndex(parameter.findData("variance|alpha"))
+            self.wait_for_plot(widget)
+            self.assertEqual(label.text(), "Custom X")
+            self.assertEqual(tab["figure"].axes[0].get_xlabel(), "Custom X")
+
     def test_global_graph_violin_and_scatter(self):
         from medusa_analyzer.graph_metrics import GRAPH_METRICS
         path = Path(visualization_module.__file__).parents[1] / "defaults.json"

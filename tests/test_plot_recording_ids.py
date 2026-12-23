@@ -2,9 +2,15 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
+from PySide6.QtCore import QPoint, Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QLabel, QRadioButton
 
+from medusa_analyzer.frontend.experiments.plot_erp.widgets.plot_erp_load_data_widget import PlotERPLoadDataWidget
 from medusa_analyzer.frontend.widgets.plots import BasePlot
 from medusa_analyzer.frontend.experiments.plot_features.widgets.plot_features_load_data_widget import (
     PlotFeaturesLoadDataWidget,
@@ -30,6 +36,59 @@ def _write_param(derivatives: Path, subject: str, session: str | None, value, se
 
 
 class PlotRecordingIdTests(unittest.TestCase):
+    def test_analysis_mode_cards_select_from_description_and_padding(self):
+        app = QApplication.instance() or QApplication([])
+        experiments = Path(__file__).resolve().parents[1] / "medusa_analyzer" / "frontend" / "experiments"
+        for module, widget_class in (("plot_features", PlotFeaturesLoadDataWidget), ("plot_erp", PlotERPLoadDataWidget)):
+            with self.subTest(module=module):
+                defaults = json.loads((experiments / module / "defaults.json").read_text(encoding="utf-8"))
+                state = {}
+                widget = widget_class({}, defaults, state)
+                self.addCleanup(widget.close)
+                widget.resize(820, 720)
+                widget.show()
+                app.processEvents()
+                for mode in ("between", "nocomparison", "within"):
+                    card = widget.option_frames[mode]
+                    description = card.findChild(QLabel, "analysisModeDescription")
+                    position = description.mapTo(widget, description.rect().center())
+                    QTest.mouseClick(widget.windowHandle(), Qt.MouseButton.LeftButton, pos=position)
+                    self.assertEqual(state["analysis_mode"], mode)
+
+                card = widget.option_frames["between"]
+                QTest.mouseClick(widget.windowHandle(), Qt.MouseButton.LeftButton,
+                                 pos=card.mapTo(widget, QPoint(4, 4)))
+                self.assertEqual(state["analysis_mode"], "between")
+                self.assertIs(widget.focusWidget(), card.findChild(QRadioButton))
+                QTest.keyClick(widget.focusWidget(), Qt.Key.Key_Down)
+                self.assertEqual(state["analysis_mode"], "nocomparison")
+                widget.close()
+
+    def test_single_file_passes_the_selected_subject_and_recording_to_the_plot(self):
+        with TemporaryDirectory() as directory:
+            derivatives = Path(directory)
+            _write_param(derivatives, "sub-01", None, [[1.0, 1.0]])
+            _write_param(derivatives, "sub-02", None, [[2.0, 2.0]])
+            subjects = ["sub-01", "sub-02"]
+            recording = "task-rest_eeg_segment-rest"
+            for recordings in ([recording], ["task-other_eeg_segment-rest", recording]):
+                with self.subTest(recordings=recordings):
+                    state = {"analysis_mode": "nocomparison", "derivatives_path": str(derivatives),
+                             "channel_names": ["C1", "C2"], "plot_features_subjects": subjects.copy(),
+                             "plot_features_recordings": recordings}
+                    responses = [("sub-02", True)]
+                    if len(recordings) > 1:
+                        responses.append((recording, True))
+                    with patch("medusa_analyzer.frontend.widgets.plot_workflow.load_data_widget.QInputDialog.getItem",
+                               side_effect=responses):
+                        self.assertTrue(PlotFeaturesLoadDataWidget.before_next(SimpleNamespace(state=state)))
+
+                    self.assertEqual(state["plot_features_subjects"], subjects)
+                    self.assertEqual(state["plot_selected_subjects"], ["sub-02"])
+                    self.assertEqual(state["plot_selected_recordings"], [recording])
+                    prepared = BasePlot.prepare_grouped_plot_data(state, "absolute_band_power", "alpha", [0])
+                    self.assertEqual([item.id for item in prepared.groups[0].observations], ["sub-02"])
+
     def test_single_session_mixed_with_sessionless_recordings_collapses_to_task(self):
         recordings = [
             {"subject": "04", "session": "", "relative_path": r"sub-04\eeg\sub-04_task-rest_eeg.mpl"},

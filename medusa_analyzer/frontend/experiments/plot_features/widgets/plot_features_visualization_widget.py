@@ -543,8 +543,10 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             combo.blockSignals(False)
         source = combo.currentData()
         axis_defaults = {}
-        if uses_graph:
+        if uses_graph or plot_id == "scatter":
             for axis, metric in (("x_label", x_feature), ("y_label", feature_id)):
+                if axis == "y_label" and not uses_graph:
+                    continue
                 data = tab["dynamic_controls"].get(axis)
                 if not data:
                     continue
@@ -570,7 +572,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
 
         self.state.setdefault("plot_feature_configs", {})[feature_id] = {
             "plot_type": plot_id,
-            **({"selected_connectivity": source, "axis_defaults": axis_defaults} if uses_graph else {}),
+            **({"selected_connectivity": source} if uses_graph else {}),
+            **({"axis_defaults": axis_defaults} if uses_graph or plot_id == "scatter" else {}),
             "selected_channels": selected_channels,
             "selected_band": selected_band,
             "visualization": visualization,

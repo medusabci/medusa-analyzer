@@ -3,7 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QMouseEvent
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QFrame, QLabel,
     QLineEdit, QScrollArea, QSizePolicy, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
 
@@ -17,9 +18,29 @@ class FeatureItem:
     params: list[dict[str, Any]] | None = None # parámetros de la característica
 
 
+class _FeatureDescription(QLabel):
+    """Forward description clicks to the feature checkbox."""
+
+    def __init__(self, text: str, checkbox: QCheckBox):
+        """Associate the description with its checkbox."""
+        super().__init__(text)
+        self.checkbox = checkbox
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        """Toggle the checkbox when the enabled description is left-clicked."""
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint()) and self.checkbox.isEnabled()):
+            self.checkbox.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.checkbox.click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+
 class FeaturesWidget(QScrollArea):
     changed = Signal() # seÃ±al que se emite cuando cambia la selección
     _tab_min_height = 420
+    _clickable_feature_descriptions = False
 
     # El constructor recibe la definición de categorías y features (config), el estado compartido donde se guarda lo
     # seleccionado, el título grande de la página  y el subtítulo descriptivo.
@@ -130,7 +151,8 @@ class FeaturesWidget(QScrollArea):
         layout.addWidget(box)
 
         if item.subtitle:
-            detail = QLabel(item.subtitle)
+            detail = (_FeatureDescription(item.subtitle, box) if self._clickable_feature_descriptions
+                      else QLabel(item.subtitle))
             detail.setObjectName("muted")
             detail.setWordWrap(True)
             layout.addWidget(detail)

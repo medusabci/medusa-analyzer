@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtGui import QMouseEvent
 from ..plot_style import group_color as default_group_color
 from PySide6.QtWidgets import (QButtonGroup, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QLabel,
     QInputDialog, QLineEdit, QMessageBox, QPushButton, QRadioButton, QScrollArea, QVBoxLayout, QWidget)
@@ -92,6 +93,25 @@ def _prepare_derivatives_folder(path: Path, required_folder_name: str, required_
         "metadata": metadata_summary,
         "recordings": recordings,
     }
+
+
+class _AnalysisModeOption(QFrame):
+    """Forward clicks on the frame to its keyboard-accessible radio button."""
+
+    def __init__(self, radio: QRadioButton):
+        """Associate the frame with its radio button."""
+        super().__init__()
+        self.radio = radio
+
+    def mouseReleaseEvent(self, event: QMouseEvent) -> None:
+        """Select the mode when the left button is released inside the frame."""
+        if (event.button() == Qt.MouseButton.LeftButton
+                and self.rect().contains(event.position().toPoint()) and self.radio.isEnabled()):
+            self.radio.setFocus(Qt.FocusReason.MouseFocusReason)
+            self.radio.click()
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
 
 
 class PlotWorkflowLoadDataWidget(QScrollArea):
@@ -186,13 +206,13 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
         self.analysis_group.buttonToggled.connect(lambda _button, checked: self._sync_analysis_mode() if checked else None)
 
         for i, mode in enumerate(self.analysis_modes):
-            option = QFrame()
+            radio = QRadioButton(str(mode["title"]))
+            option = _AnalysisModeOption(radio)
             option.setProperty("role", "analysis-mode-option")
             option_layout = QVBoxLayout(option)
             option_layout.setContentsMargins(16, 14, 16, 14)
             option_layout.setSpacing(6)
 
-            radio = QRadioButton(str(mode["title"]))
             radio.setProperty("role", "analysis-mode-radio")
             radio.setProperty("analysis_mode", str(mode["id"]))
             radio.setToolTip(str(mode["description"]))
@@ -201,6 +221,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
             detail = QLabel(str(mode["description"]))
             detail.setObjectName("analysisModeDescription")
             detail.setWordWrap(True)
+            detail.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
 
             option_layout.addWidget(radio)
             option_layout.addWidget(detail)
@@ -535,22 +556,27 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
                 f"No recordings were found in {self.required_config_file}.")
             return False
 
+        subjects = self.state.get("plot_features_subjects")
+        if not isinstance(subjects, list) or not subjects:
+            QMessageBox.warning(self, "No subjects available", "No subjects were found in the loaded data.")
+            return False
+
+        selected_subject = subjects[0]
+        if len(subjects) > 1:
+            selected_subject, accepted = QInputDialog.getItem(self, "Select recording",
+                "Subject:", subjects, 0, False)
+            if not accepted:
+                return False
+
         selected_recording = available_recordings[0]
         if len(available_recordings) > 1:
             stored_recording = str(self.state.get("plot_features_nocomparison_recording") or "")
             current_index = available_recordings.index(stored_recording) if stored_recording in available_recordings else 0
-            selected_subjects, accepted = QInputDialog.getItem(self, "Select recording",
-                "Subject:", self.state["plot_features_subjects"], 0, False)
-            if not accepted:
-                return False
-            self.state["plot_features_subjects"] = selected_subjects
-
             selected_recording, accepted = QInputDialog.getItem(self, "Select recording",
                 "Recording:", available_recordings, current_index, False)
             if not accepted:
                 return False
             selected_recording = str(selected_recording)
-
 
         group_color = default_group_color(0)
         group_id = "group_1"
@@ -566,7 +592,7 @@ class PlotWorkflowLoadDataWidget(QScrollArea):
         self.state["data_assignment"] = {"target": "recordings",
             "selected_items": [selected_recording]}
         self.state["plot_selected_recordings"] = [selected_recording]
-        self.state.pop("plot_selected_subjects", None)
+        self.state["plot_selected_subjects"] = [selected_subject]
         return True
 
     @staticmethod

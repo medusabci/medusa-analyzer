@@ -46,3 +46,4 @@ If a task explicitly includes both workflows, keep their scopes separate. Approv
 - Let a high-level function show the workflow. Delegate cohesive subtasks and self-contained algorithms to helpers.
 - Keep trivial blocks of about 3–5 lines inline. Consider extracting cohesive blocks around 20–25 lines. Reuse an existing helper even for a short operation.
 - Keep the diff focused on the request. Verify the affected behavior and report what you tested and any remaining uncertainty.
+- Before closing a task, review `git diff` and `git status --short` to identify every Python file added by the task, including untracked files. Check each new module header against [analyzer-development](skills/analyzer-development/SKILL.md), including the required sections and `Component Hierarchy:` when applicable.
