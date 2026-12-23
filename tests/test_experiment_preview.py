@@ -26,7 +26,7 @@ class ExperimentPreviewTests(unittest.TestCase):
         self.views = {view.experiment_id: view for view in self.dashboard.findChildren(ExperimentPreview)}
 
     def test_illustrations_are_static_and_follow_the_theme(self):
-        self.assertEqual(set(self.views), {"eeg", "converter", "explorer", "plot_features", "plot_erp"})
+        self.assertEqual(set(self.views), {"eeg", "converter", "explorer", "plot_features", "plot_erp", "timeplot"})
         self.assertIsNone(self.dashboard.hero.findChild(QPushButton, "previewAnimationButton"))
         self.addCleanup(ms.use_theme, ms.current_theme())
         previous = {}

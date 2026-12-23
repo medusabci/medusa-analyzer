@@ -10,15 +10,15 @@ from typing import Any
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg as FigureCanvas
 from matplotlib.figure import Figure
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox,
+from PySide6.QtWidgets import (QCheckBox, QComboBox,
     QDoubleSpinBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton,
-    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout,
+    QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTabWidget, QVBoxLayout,
     QWidget)
 
 from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
-from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import select_channels
+from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import build_channel_table, select_channels
 from medusa_analyzer.frontend.widgets.plot_workflow.export_dialog import add_figure_header, export_plot
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import (BasePlot, ConnectivityPlot, GraphComparisonPlot,
@@ -232,25 +232,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         channel_note.setWordWrap(True)
         general_layout.addWidget(channel_note)
 
-        channel_table = QTableWidget()
-        channel_table.setProperty("role", "assignment-table")
-        channel_table.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
-        channel_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectItems)
-        channel_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        channel_table.verticalHeader().hide()
-        channel_table.horizontalHeader().hide()
-        channel_table.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
         channels = self._channel_names()
-        columns = 4 if len(channels) > 12 else max(1, min(3, len(channels)))
-        rows = max(1, (len(channels) + columns - 1) // columns)
-        channel_table.setColumnCount(columns)
-        channel_table.setRowCount(rows)
-        for index, channel_name in enumerate(channels):
-            item = QTableWidgetItem(str(channel_name))
-            item.setData(Qt.ItemDataRole.UserRole, index)
-            channel_table.setItem(index // columns, index % columns, item)
-        for column in range(columns):
-            channel_table.horizontalHeader().setSectionResizeMode(column, channel_table.horizontalHeader().ResizeMode.Stretch)
+        channel_table = build_channel_table(channels)
         self._fit_table_height_to_contents(channel_table)
         general_layout.addWidget(channel_table)
         if feature_id in _FULL_NETWORK_FEATURES:
@@ -298,7 +281,9 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         figure_panel.setProperty("panel", True)
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
-        export_button, export_status = add_figure_header(figure_layout)
+        export_button, export_status = add_figure_header(
+            figure_layout, lambda: self._export_feature_figure(feature_id),
+            lambda: self._rebuild_dynamic_controls(feature_id, reset=True))
         figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         canvas = FigureCanvas(figure)
         canvas.setMinimumHeight(420)
@@ -361,12 +346,11 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         channel_table.itemSelectionChanged.connect(lambda feature=feature_id: self._sync_feature_config(feature))
         average_all_button.clicked.connect(lambda: self._select_channels(channel_table, list(range(len(channels)))))
         clear_channels_button.clicked.connect(channel_table.clearSelection)
-        export_button.clicked.connect(lambda _checked=False, feature=feature_id: self._export_feature_figure(feature))
 
         return page
 
-    def _rebuild_dynamic_controls(self, feature_id: str) -> None:
-        """Crea los widgets de Visualization options según el plot seleccionado."""
+    def _rebuild_dynamic_controls(self, feature_id: str, *, reset: bool = False) -> None:
+        """Build the active plot's controls, keeping data selections when resetting styles."""
         tab = self.feature_tabs[feature_id]
         layout = tab["dynamic_layout"]
         while layout.count():
@@ -404,7 +388,10 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             layout.addWidget(label, row, 0)
 
             default_value = self._resolved_default(feature_id, param)
+            # The scatter X parameter selects data even though it lives in Visualization.
             value = stored_params.get(param_id, default_value)
+            if reset and param_type != "feature_band_combo":
+                value = default_value
             if param_type == "checkbox":
                 control = QCheckBox()
                 control.setChecked(bool(value))
@@ -473,7 +460,7 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 control.textChanged.connect(lambda _text, feature=feature_id: self._sync_feature_config(feature))
                 layout.addWidget(control, row, 1)
 
-            if previous == current_plot_id and param_id in ("x_label", "y_label"):
+            if not reset and previous == current_plot_id and param_id in ("x_label", "y_label"):
                 default_value = stored_config.get("axis_defaults", {}).get(param_id, default_value)
             tab["dynamic_controls"][param_id] = {"control": control, "type": param_type,
                                                  "default": default_value}

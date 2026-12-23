@@ -1,6 +1,6 @@
 """Static dashboard illustrations. All traces and plots use synthetic data.
 
-The five drawings share a 240 by 120 coordinate system.
+The drawings share a 240 by 120 coordinate system.
 Qt paints the vectors at the display resolution using the current MEDUSA palette.
 """
 
@@ -251,11 +251,30 @@ def _draw_channels(p, theme):
         p.drawPath(trace)
 
 
-def _explorer(p, theme):
-    x, y = 59, 48
+def _labelled_channels(p: QPainter, theme) -> None:
+    """Draw the shared four-channel recording and its electrode labels."""
     p.drawImage(0, 0, _signal_layer(_draw_channels, theme, p.deviceTransform().m11()))
     for i, name in enumerate(("Fz", "Cz", "Pz", "Oz")):
         _label(p, 15, 23 + i * 25, name, theme.text_secondary)
+
+
+def _timeplot(p: QPainter, theme) -> None:
+    """Show stacked traces with a point event and a shaded time interval."""
+    p.fillRect(QRectF(110, 10, 60, 100), _ink(theme.accent_secondary, .17))
+    _labelled_channels(p, theme)
+    for x, color in ((70, theme.cursor), (110, theme.accent_secondary), (170, theme.accent_secondary)):
+        marker = _pen(color, 1.5)
+        marker.setStyle(Qt.PenStyle.DashLine)
+        p.setPen(marker)
+        _line(p, x, 10, x, 110)
+        _dot(p, x, 8, 3, color)
+    p.setPen(_pen(theme.accent_secondary, 1.5))
+    _line(p, 110, 8, 170, 8)
+
+
+def _explorer(p, theme):
+    x, y = 59, 48
+    _labelled_channels(p, theme)
 
     # Clip and scale about the point under the lens, leaving the axes outside.
     lens = QPainterPath()
@@ -400,7 +419,7 @@ def _erp(p, theme):
 
 
 _SCENES = {"eeg": _eeg, "converter": _converter, "explorer": _explorer,
-           "plot_features": _features, "plot_erp": _erp}
+           "plot_features": _features, "plot_erp": _erp, "timeplot": _timeplot}
 
 
 class ExperimentPreview(QFrame):

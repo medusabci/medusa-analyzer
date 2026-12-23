@@ -142,7 +142,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         if not self.plot_types:
             self.plot_combo.addItem("No compatible plot", "")
             self.plot_combo.setEnabled(False)
-        self.plot_combo.currentIndexChanged.connect(lambda _index: self._plot_type_changed())
+        self.plot_combo.currentIndexChanged.connect(lambda _index: self._rebuild_dynamic_controls())
         plot_layout.addWidget(plot_label)
         plot_layout.addWidget(plot_select_label)
         plot_layout.addWidget(self.plot_combo)
@@ -222,8 +222,8 @@ class PlotERPVisualizationWidget(QScrollArea):
         figure_layout = QVBoxLayout(figure_panel)
         figure_layout.setContentsMargins(12, 12, 12, 12)
 
-        export_button, self.export_status = add_figure_header(figure_layout)
-        export_button.clicked.connect(self._export_figure)
+        _, self.export_status = add_figure_header(
+            figure_layout, self._export_figure, lambda: self._rebuild_dynamic_controls(reset=True))
 
         self.figure = Figure(figsize=(8, 5), dpi=100, facecolor=PAPER.plot_bg, edgecolor=PAPER.plot_bg)
         self.canvas = FigureCanvas(self.figure)
@@ -303,11 +303,8 @@ class PlotERPVisualizationWidget(QScrollArea):
         channels = self._channel_names()
         self._select_channels(self._channel_indices_from_config(stored.get("selected_channels"), len(channels)))
 
-    def _plot_type_changed(self) -> None:
-        self._rebuild_dynamic_controls()
-        self._sync_plot_config()
-
-    def _rebuild_dynamic_controls(self) -> None:
+    def _rebuild_dynamic_controls(self, *, reset: bool = False) -> None:
+        """Load the selected ERP's display options, ignoring saved styles on reset."""
         while self.dynamic_layout.count():
             item = self.dynamic_layout.takeAt(0)
             if item.widget():
@@ -319,7 +316,7 @@ class PlotERPVisualizationWidget(QScrollArea):
         current_plot_id = str(self.plot_combo.currentData() or "")
         stored_config = self.state.get("plot_erp_plot_config", {})
         stored_params = stored_config.get("visualization", {}) if isinstance(stored_config, dict) else {}
-        if not isinstance(stored_params, dict) or stored_config.get("plot_type") != current_plot_id:
+        if reset or not isinstance(stored_params, dict) or stored_config.get("plot_type") != current_plot_id:
             stored_params = {}
 
         for row, param in enumerate(params):
@@ -384,6 +381,7 @@ class PlotERPVisualizationWidget(QScrollArea):
             self.dynamic_controls[param_id] = {"control": control, "type": param_type}
 
         self.dynamic_layout.setColumnStretch(1, 1)
+        self._sync_plot_config()
 
     def _sync_plot_config(self, *_: Any, emit_changed: bool = True, draw_plot: bool = True) -> None:
         if self._refreshing:

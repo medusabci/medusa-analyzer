@@ -1,0 +1,33 @@
+{
+  "id": "timeplot",
+  "title": "Timeplot",
+  "subtitle": "Browse EEG traces, frequency bands and events over time.",
+  "description": "Inspect preprocessed recordings in individual tabs.",
+  "status": "In development",
+  "accent": "burgundy",
+  "enabled": true,
+  "order": 12,
+  "category": {
+    "id": "plots_and_stats",
+    "title": "Plots and stats",
+    "description": "Visualization and statistical summaries for computed analysis outputs.",
+    "order": 20
+  },
+  "route": "timeplot",
+  "icon": "icon.png",
+  "has_run_pipeline": false,
+  "workflow": [
+    {
+      "id": "load_data",
+      "title": "Load data",
+      "subtitle": "Select preprocessed recordings.",
+      "widget": "load_data.TimeplotLoadDataWidget"
+    },
+    {
+      "id": "plot_visualization",
+      "title": "Plot visualization",
+      "subtitle": "Explore channels, bands and events by recording.",
+      "widget": "visualization.TimeplotVisualizationWidget"
+    }
+  ]
+}

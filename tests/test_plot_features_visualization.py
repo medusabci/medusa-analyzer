@@ -2,6 +2,7 @@ import importlib
 import json
 import threading
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtGui import QImage
@@ -9,7 +10,7 @@ from PySide6.QtTest import QTest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QLabel, QPushButton, QScrollArea, QSplitter
+from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QLabel, QPushButton, QScrollArea, QSplitter, QToolBar
 
 from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
 from medusa_analyzer.frontend.widgets.plots import base_plot
@@ -345,6 +346,33 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             self.wait_for_plot(widget)
             self.assertEqual(label.text(), "Custom X")
             self.assertEqual(tab["figure"].axes[0].get_xlabel(), "Custom X")
+
+            for other in widget.feature_tabs.values():
+                toolbar = other["page"].findChild(QToolBar)
+                self.assertIsNotNone(toolbar)
+                self.assertEqual([a.text() for a in toolbar.actions()], ["Export…", "Reset view"])
+                self.assertTrue(all(not a.icon().isNull() for a in toolbar.actions()))
+                self.assertIs(toolbar.widgetForAction(toolbar.actions()[0]), other["export_button"])
+            parameter.setCurrentIndex(parameter.findData("variance|beta"))
+            widget._select_channels(tab["channel_table"], [1])
+            controls["marker_size"]["control"].setValue(60)
+            controls["show_line"]["control"].setChecked(False)
+            controls["ylim"]["control"][1].setText("10")
+            other_config = deepcopy(state["plot_feature_configs"]["variance"])
+            toolbar = tab["page"].findChild(QToolBar)
+            toolbar.widgetForAction(toolbar.actions()[1]).click()
+            self.wait_for_plot(widget)
+            config = state["plot_feature_configs"]["mean"]
+            self.assertEqual(state["plot_feature_configs"]["variance"], other_config)
+            self.assertEqual(config["selected_channels"], [1])
+            self.assertEqual(config["selected_band"], "alpha")
+            self.assertEqual(config["plot_type"], "scatter")
+            self.assertEqual(config["visualization"]["x_feature"], "variance|beta")
+            self.assertEqual(config["visualization"]["marker_size"], 30)
+            self.assertTrue(config["visualization"]["show_line"])
+            self.assertEqual(config["visualization"]["ylim"], [None, None])
+            x_parameter = tab["dynamic_controls"]["x_feature"]["control"]
+            self.assertEqual(tab["figure"].axes[0].get_xlabel(), x_parameter.currentText())
 
     def test_global_graph_violin_and_scatter(self):
         from medusa_analyzer.graph_metrics import GRAPH_METRICS

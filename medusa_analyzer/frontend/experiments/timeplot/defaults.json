@@ -1,0 +1,9 @@
+{
+  "load_data": {
+    "required_folder_name": "derivatives",
+    "required_config_file": "config.json"
+  },
+  "visualization": {
+    "channels_visible": 8
+  }
+}

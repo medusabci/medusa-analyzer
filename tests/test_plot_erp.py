@@ -7,9 +7,10 @@ from unittest.mock import patch
 import numpy as np
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
+from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QSpinBox
+from PySide6.QtWidgets import QApplication, QDialog, QDoubleSpinBox, QSpinBox, QToolBar
 
 from medusa_analyzer.frontend.experiments import discover_experiments
 from medusa_analyzer.frontend.experiments.plot_erp.widgets.plot_erp_visualization_widget import PlotERPVisualizationWidget
@@ -41,6 +42,63 @@ def _write_epoch(derivatives: Path, subject: str, session: str, band: str, signa
 
 
 class PlotERPTests(unittest.TestCase):
+    def _open_erp_preview(self, folder: str, defaults: dict, config: dict | None = None) -> PlotERPVisualizationWidget:
+        """Render a two-channel recording and wait for the ERP worker to finish."""
+        _write_epoch(Path(folder), "sub-01", "ses-01", "broadband", [[[1, 2], [3, 4], [5, 6]]])
+        state = {
+            "derivatives_path": folder, "plot_selected_subjects": ["sub-01"], "channel_names": ["C1", "C2"],
+            "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+        }
+        if config is not None:
+            state["plot_erp_plot_config"] = config
+        widget = PlotERPVisualizationWidget({}, defaults, state)
+        self.addCleanup(widget.close)
+        widget.resize(1100, 840)
+        widget.show()
+        widget._draw_timer.stop()
+        widget._draw_current_plot()
+        self.assertTrue(widget.overlay.spinner.isVisible())
+        for _ in range(500):
+            if widget.overlay.isHidden():
+                break
+            QTest.qWait(10)
+        self.assertTrue(widget.overlay.isHidden())
+        self.assertFalse(widget.overlay.spinner.timer.isActive())
+        self.assertTrue(widget.figure.axes[0].lines)
+        return widget
+
+    def test_reset_restores_erp_visualization_and_preserves_selection(self):
+        """Reset a rendered ERP without changing the selected recording or channels."""
+        app = QApplication.instance() or QApplication([])
+        defaults = next(item.defaults for item in discover_experiments() if item.id == "plot_erp")
+        with TemporaryDirectory() as folder:
+            widget = self._open_erp_preview(folder, defaults, {
+                "plot_type": "plot_erp", "selected_channels": [1], "selected_band": "broadband",
+                "visualization": {"title": "Custom", "xlim": [-40, 40], "line_width": 4},
+            })
+            self.assertEqual(widget.figure.axes[0].get_title(), "Custom")
+            toolbar = widget.findChild(QToolBar)
+            self.assertIsNotNone(toolbar)
+            self.assertEqual(toolbar.toolButtonStyle(), Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+            export, reset = toolbar.actions()
+            self.assertEqual((export.text(), reset.text()), ("Export…", "Reset view"))
+            self.assertTrue(all(not action.icon().isNull() for action in (export, reset)))
+            with patch.object(QDialog, "exec", return_value=QDialog.DialogCode.Rejected) as dialog:
+                toolbar.widgetForAction(export).click()
+                dialog.assert_called_once()
+            toolbar.widgetForAction(reset).click()
+            widget._draw_timer.stop()
+            widget._draw_current_plot()
+            app.processEvents()
+            config = widget.state["plot_erp_plot_config"]
+            self.assertEqual(config["selected_channels"], [1])
+            self.assertEqual(config["selected_band"], "broadband")
+            self.assertEqual(config["plot_type"], "plot_erp")
+            self.assertEqual(config["visualization"]["xlim"], [None, None])
+            self.assertEqual(config["visualization"]["line_width"], 2)
+            self.assertEqual(widget.figure.axes[0].get_title(), "Plot ERP")
+            self.assertTrue(widget.figure.axes[0].lines)
+
     def test_plot_erp_experiment_is_discovered(self):
         discovered = {experiment.id: experiment.info["title"] for experiment in discover_experiments()}
 
@@ -55,26 +113,8 @@ class PlotERPTests(unittest.TestCase):
     def test_spinner_and_export_size_follow_the_erp_preview(self):
         app = QApplication.instance() or QApplication([])
         with TemporaryDirectory() as folder:
-            _write_epoch(Path(folder), "sub-01", "ses-01", "broadband", [[[1, 2], [3, 4], [5, 6]]])
-            state = {
-                "derivatives_path": folder, "plot_selected_subjects": ["sub-01"], "channel_names": ["C1", "C2"],
-                "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
-            }
             defaults = {"plots": {"available_plot_types": [{"id": "plot_erp"}]}}
-            widget = PlotERPVisualizationWidget({}, defaults, state)
-            self.addCleanup(widget.close)
-            widget.resize(1100, 840)
-            widget.show()
-            widget._draw_timer.stop()
-            widget._draw_current_plot()
-            self.assertTrue(widget.overlay.spinner.isVisible())
-            for _ in range(500):
-                if widget.overlay.isHidden():
-                    break
-                QTest.qWait(10)
-            self.assertTrue(widget.overlay.isHidden())
-            self.assertFalse(widget.overlay.spinner.timer.isActive())
-            self.assertTrue(widget.figure.axes[0].lines)
+            widget = self._open_erp_preview(folder, defaults)
 
             path = str(Path(folder) / "erp.png")
             settings = []

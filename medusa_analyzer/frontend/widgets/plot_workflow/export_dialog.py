@@ -1,22 +1,43 @@
-"""PNG export shared by the feature and ERP plots."""
+"""Figure actions and PNG export shared by the feature and ERP plots."""
 
+from collections.abc import Callable
 from copy import deepcopy
 from pathlib import Path
 
+import medusa_style as ms
 from matplotlib.figure import Figure
+from medusa.widgets._toolbar import TOOLBAR_ICON_PX, pin_toolbar_width
+from PySide6.QtCore import QSize, Qt
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QDoubleSpinBox, QFileDialog,
-    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSpinBox, QVBoxLayout, QWidget)
+    QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSizePolicy, QSpinBox,
+    QToolBar, QToolButton, QVBoxLayout, QWidget)
 
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 
 
-def add_figure_header(layout: QVBoxLayout) -> tuple[QPushButton, SelectionStatus]:
+def add_figure_header(layout: QVBoxLayout, on_export: Callable[[], None],
+                      on_reset: Callable[[], None]) -> tuple[QToolButton, SelectionStatus]:
+    """Add Timeplot's toolbar actions to an embedded figure panel.
+
+    Returns
+    -------
+    tuple
+        Export button for controlling availability and the export feedback label.
+
+    MEDUSA Analyzer Dependencies:
+    - medusa_analyzer.frontend.widgets.selection_status.SelectionStatus reports export results.
+    """
     header = QHBoxLayout()
     title = QLabel("Figure")
     title.setObjectName("panelTitle")
-    button = QPushButton("Export")
-    button.setProperty("accent", True)
-    button.setProperty("role", "plot-export-button")
+    # Kernel's add_main_toolbar requires a QMainWindow. These figures live in frames.
+    bar = QToolBar("Actions")
+    bar.setMovable(False)
+    bar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    bar.setIconSize(QSize(TOOLBAR_ICON_PX, TOOLBAR_ICON_PX))
+    export = bar.addAction(ms.qt.icon("download"), "Export…", on_export)
+    bar.addAction(ms.qt.icon("refresh"), "Reset view", on_reset)
+    pin_toolbar_width(bar)
 
     # Keep export feedback in the header so saving does not resize the canvas.
     status = SelectionStatus()
@@ -25,9 +46,9 @@ def add_figure_header(layout: QVBoxLayout) -> tuple[QPushButton, SelectionStatus
     header.addWidget(title)
     header.addStretch()
     header.addWidget(status, 1)
-    header.addWidget(button)
+    header.addWidget(bar)
     layout.addLayout(header)
-    return button, status
+    return bar.widgetForAction(export), status
 
 
 def _dimension_input(inches: float) -> QDoubleSpinBox:

@@ -358,20 +358,7 @@ def _process_recording(state, file, idx_file, total_files, progress_callback, lo
         for idx_band, band in enumerate(bands):
             # Band info
             band_name = band['id'].lower()
-            low_cut, high_cut = band['low_cut'], band['high_cut']
-
-            # Workaround to allow filtering in the Nyquist frequency
-            if high_cut == fs/2:
-                high_cut -= 1e-6
-
-            # If the band is not broadband, apply band filtering (the broadband does not require filtering)
-            if band_name != 'broadband':
-                processed_signal_band = (frequency_filtering.FIRFilter(
-                    state['preprocessing']['filters']['bandpass']['order'], [low_cut, high_cut],
-                    'bandpass', window=state['preprocessing']['filters']['bandpass']['window'])
-                                         .fit_transform(processed_signal.copy(), fs))
-            else:
-                processed_signal_band = processed_signal.copy()
+            processed_signal_band = filter_eeg_band(processed_signal, fs, band, state['preprocessing'])
 
             ## Fourth step: Segmentation
             epochs, times_epochs = segment_signal(processed_signal_band, times, fs, events, state['segmentation'], log_callback, execution_logs, subj_id)
@@ -941,6 +928,37 @@ def save_outputs(data, file, band_name, evt, key, state, *, write_output=_write_
 
 
 #################### PREPROCESSING
+
+def filter_eeg_band(signal: np.ndarray, fs: float, band: dict, preprocessing: dict) -> np.ndarray:
+    """Return one continuous analysis band before segmentation.
+
+    Parameters
+    ----------
+    signal : np.ndarray
+        Preprocessed samples by channels, left unchanged.
+    fs : float
+        Sampling rate in Hz.
+    band : dict
+        Band ID and low_cut/high_cut limits in Hz.
+    preprocessing : dict
+        Pipeline settings containing the bandpass FIR order and window.
+
+    Returns
+    -------
+    np.ndarray
+        Same shape and units as the input. Broadband is an unfiltered copy.
+    """
+    low_cut, high_cut = band['low_cut'], band['high_cut']
+    if band['id'].lower() == 'broadband':
+        return signal.copy()
+    # FIR design requires a cutoff strictly below Nyquist.
+    if high_cut == fs / 2:
+        high_cut -= 1e-6
+    settings = preprocessing['filters']['bandpass']
+    return frequency_filtering.FIRFilter(
+        settings['order'], [low_cut, high_cut], 'bandpass', window=settings['window']
+    ).fit_transform(signal.copy(), fs)
+
 
 def apply_preprocessing(signal, fs, state):
     """

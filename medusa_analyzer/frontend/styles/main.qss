@@ -141,7 +141,7 @@ QComboBox[role="plot-type-combo"] {
     font-weight: $ui_weight_bold;
     border-color: $accent_primary;
 }
-QPushButton[role="plot-export-button"] { min-width: 110px; }
+QGroupBox#timeplotAmplitude QPushButton { min-width: 24px; padding: 0 6px; }
 QFrame[role="plot"] {
     background: $plot_bg;
     border: $border_w solid $border;
