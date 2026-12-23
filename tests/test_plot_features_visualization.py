@@ -1,12 +1,17 @@
 import importlib
 import json
+import threading
 import unittest
 from unittest.mock import patch
 from PySide6.QtGui import QImage
+from PySide6.QtTest import QTest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from PySide6.QtWidgets import QApplication, QLabel, QScrollArea
+
+from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
+from medusa_analyzer.frontend.widgets.plots import base_plot
 
 
 visualization_module = importlib.import_module(
@@ -59,6 +64,124 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
     def setUpClass(cls):
         cls.app = QApplication.instance() or QApplication([])
 
+    def wait_until(self, ready):
+        for _ in range(500):
+            if ready():
+                return
+            QTest.qWait(10)
+        self.fail("Timed out waiting for plot update")
+
+    def wait_for_plot(self, widget):
+        self.wait_until(lambda: not widget._draw_timer.isActive() and widget._plot_job is None)
+        self.app.processEvents()
+
+    def make_psd_widget(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        _write_param(Path(folder.name), "sub-01", "ses-01", "psd", "broadband",
+                     [[[1, 2, 3], [4, 5, 6]]], [1, 2])
+        state = {
+            "derivatives_path": folder.name, "plot_selected_subjects": ["sub-01"],
+            "groups": {"g": {"group_name": "Rest", "files": [_recording_id("ses-01")]}},
+            "channel_names": ["Fz", "Cz", "Pz"], "plot_selected_features": ["psd"],
+        }
+        widget = PlotFeaturesVisualizationWidget({}, _defaults(), state)
+        self.addCleanup(widget.close)
+        widget.show()
+        return widget, widget.feature_tabs["psd"]
+
+    def test_channel_edits_are_coalesced_and_only_latest_result_is_drawn(self):
+        widget, tab = self.make_psd_widget()
+        table = tab["channel_table"]
+        started = threading.Event()
+        release = threading.Event()
+        calls = []
+        prepare = visualization_module._prepare_grouped_plot_data
+
+        def delayed(state, feature, band, channels, index, **kwargs):
+            calls.append((channels, threading.get_ident()))
+            if len(calls) == 1:
+                started.set()
+                release.wait(timeout=5)
+            return prepare(state, feature, band, channels, index, **kwargs)
+
+        with (patch.object(visualization_module, "_prepare_grouped_plot_data", delayed),
+              patch.object(widget, "_draw_feature_plot", wraps=widget._draw_feature_plot) as draw):
+            try:
+                self.wait_until(started.is_set)
+                job = widget._plot_job
+                self.assertTrue(tab["loading"].isVisible())
+                self.assertTrue(table.isEnabled())
+                angle = tab["loading"].spinner.angle
+                self.wait_until(lambda: tab["loading"].spinner.angle != angle)
+                for channel in [0, 1, 2]:
+                    widget._select_channels(table, [channel])
+                self.assertTrue(job.cancel.is_set())
+                self.assertEqual(widget.state["plot_feature_configs"]["psd"]["selected_channels"], [2])
+                self.assertFalse(tab["export_button"].isEnabled())
+                with patch.object(visualization_module.QDialog, "exec") as dialog:
+                    widget._export_feature_figure("psd")
+                    dialog.assert_not_called()
+            finally:
+                release.set()
+            QTest.qWait(70)
+            self.assertEqual(len(calls), 1)
+            self.wait_for_plot(widget)
+            draw.assert_called_once()
+        self.assertEqual([channels for channels, _ in calls], [[0, 1, 2], [2]])
+        self.assertTrue(all(thread != threading.get_ident() for _, thread in calls))
+        self.assertEqual(tab["figure"].axes[0].lines[0].get_ydata().tolist(), [3, 6])
+        self.assertTrue(tab["export_button"].isEnabled())
+        self.assertTrue(tab["loading"].isHidden())
+
+    def test_plot_failure_recovers_and_hiding_cancels_pending_edit(self):
+        widget, tab = self.make_psd_widget()
+        with patch.object(visualization_module, "_prepare_grouped_plot_data", side_effect=ValueError("Bad file")):
+            self.wait_for_plot(widget)
+        self.assertEqual(tab["figure"].axes[0].texts[0].get_text(), "Bad file")
+        self.assertTrue(tab["loading"].isHidden())
+        self.assertFalse(tab["export_button"].isEnabled())
+        widget._select_channels(tab["channel_table"], [1])
+        widget.hide()
+        self.assertFalse(widget._draw_timer.isActive())
+        widget.show()
+        self.wait_for_plot(widget)
+        self.assertEqual(tab["figure"].axes[0].lines[0].get_ydata().tolist(), [2, 5])
+        self.assertTrue(tab["export_button"].isEnabled())
+
+    def test_loading_covers_navigation_tab_creation_and_first_plot(self):
+        definition = next(item for item in discover_experiments() if item.id == "plot_features")
+        page = create_experiment_page(definition)
+        self.addCleanup(page.close)
+        page.state.update(
+            plot_features_config={"selected_features": ["psd", "absolute_band_power"]},
+            channel_names=["Fz", "Cz"],
+            derivatives_path="unused",
+        )
+        page.show()
+        page._activate_step(len(page.steps) - 2)
+        page.navigator.current_widget().table_select_all()
+        self.app.processEvents()
+
+        plots = page.steps[-1]["widget"]
+        events = []
+        plots.tabs.currentChanged.connect(lambda _: events.append(("tab", page.overlay.isVisible())))
+        progress = []
+        page.overlay.progress.valueChanged.connect(progress.append)
+        with (
+            patch.object(page.overlay, "paintEvent", wraps=page.overlay.paintEvent) as paint,
+            patch.object(plots, "_draw_feature_plot", side_effect=lambda *args:
+                         events.append(("draw", plots.feature_tabs["psd"]["loading"].isVisible()))),
+        ):
+            page.stack.currentChanged.connect(lambda _: events.append(("switch", paint.called)))
+            page.next_button.click()
+            self.wait_for_plot(plots)
+        self.assertEqual(events, [("switch", True), ("tab", True), ("draw", True)])
+        self.assertEqual(plots.tabs.count(), 2)
+        self.assertEqual(progress, [0, 33, 66, 100])
+        self.assertTrue(page.overlay.isHidden())
+        self.assertTrue(plots.feature_tabs["psd"]["loading"].isHidden())
+
     def test_stream_iac_averages_samples_before_epochs_across_chunks(self):
         import numpy as np
         from medusa_analyzer.frontend.widgets.plots.base_plot import _stream_iac_matrix, _connectivity_matrix
@@ -73,7 +196,6 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 np.testing.assert_allclose(result.values, _connectivity_matrix(values, "iac", 2).values)
 
     def test_iac_reads_only_when_activated_and_caches_reduced_matrix(self):
-        from PySide6.QtTest import QTest
         path = Path(visualization_module.__file__).parents[1] / "defaults.json"
         defaults = json.loads(path.read_text(encoding="utf-8"))
         with TemporaryDirectory() as folder:
@@ -91,19 +213,36 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             }
             widget = PlotFeaturesVisualizationWidget({}, defaults, state)
             widget.show()
-            QTest.qWait(150)
+            self.wait_for_plot(widget)
             index = widget._data_index
-            self.assertFalse(index._iac_matrices)
-            self.assertIsNone(widget._iac_job)
-            tab = widget.feature_tabs["iac"]
-            widget.tabs.setCurrentWidget(tab["page"])
-            for _ in range(50):
-                QTest.qWait(20)
-                if "alpha" in widget._iac_ready:
-                    break
-            self.assertIn("alpha", widget._iac_ready)
             self.assertFalse(index._loaded_by_path)
-            matrix = next(iter(index._iac_matrices.values())).values
+            tab = widget.feature_tabs["iac"]
+            started = threading.Event()
+            release = threading.Event()
+            read = base_plot._load_parameter_file
+
+            def slow_read(path):
+                started.set()
+                release.wait(timeout=5)
+                return read(path)
+
+            with patch.object(base_plot, "_load_parameter_file", side_effect=slow_read) as reads:
+                try:
+                    widget.tabs.setCurrentWidget(tab["page"])
+                    self.wait_until(started.is_set)
+                    job = widget._plot_job
+                    widget._select_channels(tab["channel_table"], [0])
+                    self.assertIs(widget._plot_job, job)
+                    self.assertFalse(job.cancel.is_set())
+                finally:
+                    release.set()
+                self.wait_for_plot(widget)
+                reads.assert_called_once()
+            self.assertEqual(tab["figure"].axes[0].get_xticklabels()[1].get_color(), "#aaaaaa")
+            self.assertEqual(len(index._loaded_by_path), 1)
+            with patch.object(base_plot, "_load_parameter_file", side_effect=AssertionError("cache miss")):
+                matrix = index.values_for("iac", "alpha", "sub-01", _recording_id("ses-01"),
+                                          [1], 2, matrix=True)[0].values
             self.assertEqual(matrix.shape, (2, 2))
             self.assertEqual(matrix[0, 1], 1.5)
             self.assertTrue(tab["export_button"].isEnabled())
@@ -170,14 +309,16 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             for kind in ("violin", "scatter"):
                 combo = tab["plot_combo"]
                 combo.setCurrentIndex(combo.findData(kind))
-                widget._sync_feature_config("density")
+                self.wait_for_plot(widget)
                 self.assertFalse(tab["channel_table"].isEnabled())
                 ax = tab["figure"].axes[0]
                 self.assertTrue(ax.collections, [t.get_text() for t in ax.texts])
             self.assertAlmostEqual(ax.collections[0].get_offsets()[0, 1], 0.45)
             source.setCurrentIndex(source.findData("aec"))
+            self.wait_for_plot(widget)
             self.assertAlmostEqual(tab["figure"].axes[0].collections[0].get_offsets()[0, 1], 0.2)
             combo.setCurrentIndex(combo.findData("graph_comparison"))
+            self.wait_for_plot(widget)
             self.assertTrue(tab["dynamic_controls"]["show_violins"]["control"].isChecked())
             self.assertTrue(source.isHidden())
             self.assertTrue(tab["source_label"].isHidden())
@@ -226,6 +367,7 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 combo.setCurrentIndex(combo.findData("connectivity_" + view))
                 tab["dynamic_controls"]["keep_percent"]["control"].setValue(10)
                 tab["dynamic_controls"]["colormap"]["control"].setCurrentText("plasma")
+                self.wait_for_plot(widget)
                 tab["canvas"].draw()
                 ax = tab["figure"].axes[0]
                 self.assertEqual(ax.get_title(), "Rest", [t.get_text() for t in ax.texts])
@@ -368,7 +510,7 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 alpha_index = band_combo.findData("alpha")
                 self.assertGreaterEqual(alpha_index, 0)
                 band_combo.setCurrentIndex(alpha_index)
-                self.app.processEvents()
+                self.wait_for_plot(widget)
 
                 ax = widget.feature_tabs[feature_id]["figure"].axes[0]
                 self.assertGreater(len(ax.collections) + len(ax.lines), 0)
@@ -474,7 +616,8 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
 
             for feature_id in ("absolute_band_power", "relative_band_power"):
                 band_combo = widget.feature_tabs[feature_id]["band_combo"]
-                self.app.processEvents()
+                widget.tabs.setCurrentWidget(widget.feature_tabs[feature_id]["page"])
+                self.wait_for_plot(widget)
 
                 ax = widget.feature_tabs[feature_id]["figure"].axes[0]
                 self.assertEqual(widget.feature_tabs[feature_id]["band_combo"].currentText(), "No compatible band")

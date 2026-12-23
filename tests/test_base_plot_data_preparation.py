@@ -2,12 +2,15 @@ import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 import numpy as np
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
 from medusa_analyzer.frontend.widgets.plots import BasePlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
+from medusa_analyzer.frontend.widgets.plots import base_plot
+from medusa_analyzer.frontend.widgets.plots.array_cache import ArrayCache
 
 
 def _recording_id(session: str) -> str:
@@ -36,6 +39,31 @@ def _base_state(derivatives: Path, analysis_mode: str) -> dict:
 
 
 class BasePlotDataPreparationTests(unittest.TestCase):
+    def test_channel_cache_fits_reduced_spectra_and_preserves_channel_values(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            samples = np.arange(60.).reshape(10, 3, 2)
+            for sub in ("sub-01", "sub-02"):
+                _write_param(path, sub, "ses-01", "psd", "alpha", samples.tolist(), [1, 2, 3])
+            index = PlotDataIndex.from_state(_base_state(path, "within"))
+            # Fits two reduced spectra with their frequency axes, but no raw recording.
+            index._loaded_by_path = ArrayCache(144)
+            with patch.object(base_plot, "_load_parameter_file", wraps=base_plot._load_parameter_file) as read:
+                for channels in ([0, 1], [1], [0]):
+                    for sub in ("sub-01", "sub-02"):
+                        value = index.values_for("psd", "alpha", sub, _recording_id("ses-01"), channels, 2)[0]
+                        np.testing.assert_allclose(value.values, samples[:, :, channels].mean(axis=(0, 2)))
+                self.assertEqual(read.call_count, 2)
+
+    def test_missing_values_still_average_channels_before_epochs(self):
+        with TemporaryDirectory() as folder:
+            path = Path(folder)
+            _write_param(path, "sub-01", "ses-01", "mean", "alpha", [[1, np.nan], [3, 9]])
+            index = PlotDataIndex.from_state(_base_state(path, "within"))
+            for channels, expected in (([0, 1], 3.5), ([0], 2), ([1], 9)):
+                data = index.values_for("mean", "alpha", "sub-01", _recording_id("ses-01"), channels, 2)
+                self.assertEqual(float(data[0].values), expected)
+
     def test_middle_group_keeps_its_slot_with_and_without_observations(self):
         with TemporaryDirectory() as folder:
             path = Path(folder)
