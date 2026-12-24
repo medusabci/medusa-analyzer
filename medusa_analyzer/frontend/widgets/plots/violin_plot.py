@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-import itertools
+from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 import matplotlib.colors as mcolors
 import numpy as np
@@ -8,6 +9,19 @@ import scipy.io
 
 from ..plot_style import PAPER, group_color
 from .base_plot import BasePlot
+
+if TYPE_CHECKING:
+    from medusa_analyzer.backend.experiments.group_comparison import StatisticsReport
+
+
+def _comparison_p_values(report: StatisticsReport) -> Iterator[tuple[str, str, float | None]]:
+    """Yield the direct contrast or the adjusted p-values of reported post hoc pairs."""
+    groups = report.preview.groups
+    if len(groups) == 2:
+        yield groups[0].group_id, groups[1].group_id, report.primary.p_value
+    else:
+        for pair in report.pairwise:
+            yield pair.first_group, pair.second_group, pair.p_adjusted
 
 
 class ViolinPlot(BasePlot):
@@ -18,10 +32,12 @@ class ViolinPlot(BasePlot):
     def __init__(self, ax, plot_params=None, tabs_widget=None):
         super().__init__(ax, plot_params, tabs_widget)
         self._group_values = {}
+        self._group_positions: dict[str, int] = {}
 
     def load_data(self, filtered_files: dict[str, list[str]], selected_channels: list[int]) -> None:
         self.group_order = list(filtered_files)
         self._group_values.clear()
+        self._group_positions.clear()
 
         for group_name, file_list in filtered_files.items():
             subject_values = []
@@ -68,8 +84,9 @@ class ViolinPlot(BasePlot):
     def load_prepared_data(self, prepared_data) -> None:
         self.group_order = [group.name for group in prepared_data.groups]
         self._group_values.clear()
+        self._group_positions.clear()
 
-        for group in getattr(prepared_data, "groups", []):
+        for position, group in enumerate(prepared_data.groups):
             values = []
             for observation in getattr(group, "observations", []):
                 value = self.prepared_scalar(getattr(observation, "values", None))
@@ -77,14 +94,15 @@ class ViolinPlot(BasePlot):
                     values.append(value)
 
             if values:
-                self._group_values[getattr(group, "name", getattr(group, "group_id", "Group"))] = np.asarray(values,
-                    dtype=float)
+                self._group_values[group.name] = np.asarray(values, dtype=float)
+                self._group_positions[group.group_id] = position
 
         current_tab = self.current_tab()
         if current_tab is not None and not hasattr(current_tab, "statistics"):
             self.prepare_stats_data(current_tab)
 
-    def draw(self, colors: dict[str, str] | None = None) -> None:
+    def draw(self, colors: dict[str, str] | None = None, *, report: StatisticsReport | None = None) -> None:
+        """Draw the distributions and mark significant pairs from an optional report."""
         self.clear()
 
         if not self._group_values:
@@ -143,44 +161,46 @@ class ViolinPlot(BasePlot):
         if len(group_order) > 6 or max(map(len, group_order)) > 18:
             self.ax.set_xticklabels(group_order, rotation=55, ha="right", rotation_mode="anchor")
 
-        stats_checkbox = bool(self.plot_params.get("plot_stats", False))
-        current_tab = self.current_tab()
-        if stats_checkbox and current_tab is not None and hasattr(self.tabs_widget, "controller"):
-            if "statistical_results" not in current_tab.statistics:
-                self.tabs_widget.controller.stats_report(current_tab, skip_report=True)
-
-            pairs = list(itertools.combinations(self._group_values, 2))
-            pairwise_res = current_tab.statistics["statistical_results"]["pairwise"]
-            all_values = np.concatenate(list(self._group_values.values()))
-            y_max = all_values.max()
-            y_range = np.ptp(all_values)
-            h_line = y_max + 0.05 * y_range
-            step = 0.08 * y_range
-
-            line_count = 0
-            for group_a, group_b in pairs:
-                result = pairwise_res[(group_a, group_b)]
-                p_adj = result["p_values_corr"] if result["p_values_corr"] else result["p_values"]
-
-                if p_adj < 0.05:
-                    if p_adj < 0.001:
-                        label = "***"
-                    elif p_adj < 0.01:
-                        label = "**"
-                    else:
-                        label = "*"
-
-                    x1, x2 = group_order.index(group_a), group_order.index(group_b)
-                    curr_h = h_line + (line_count * step)
-                    self.ax.plot([x1, x1, x2, x2], [curr_h, curr_h + step * 0.15, curr_h + step * 0.15, curr_h],
-                        lw=1.2, c=PAPER.plot_fg)
-                    self.ax.text((x1 + x2) * 0.5, curr_h + step * 0.15, label, ha="center", va="bottom",
-                        color=PAPER.plot_fg, fontsize=12)
-                    line_count += 1
-
+        if self.plot_params.get("plot_stats", False) and report is not None:
+            self._draw_comparisons(report)
         self.safe_set_lim("set_ylim", self.plot_params.get("ylim"))
         self.style_publication_axes()
         self.save_limits()
+
+    @staticmethod
+    def significance_thresholds(plot_params: dict) -> tuple[float, float] | None:
+        """Return the one- and two-asterisk thresholds if they are in valid order."""
+        one_star = plot_params.get("stats_one_star_p", 0.05)
+        two_stars = plot_params.get("stats_two_star_p", 0.01)
+        return (one_star, two_stars) if 0 < two_stars < one_star < 1 else None
+
+    def _draw_comparisons(self, report: StatisticsReport) -> None:
+        """Stack horizontal significance lines above the plotted observations."""
+        thresholds = self.significance_thresholds(self.plot_params)
+        if thresholds is None:
+            return
+        one_star, two_stars = thresholds
+
+        marks = []
+        positions = self._group_positions
+        for first, second, p in _comparison_p_values(report):
+            if p is None or not 0 <= p < one_star or first not in positions or second not in positions:
+                continue
+            left, right = sorted((positions[first], positions[second]))
+            marks.append((left, right, "**" if p < two_stars else "*"))
+        if not marks:
+            return
+
+        # Matplotlib provides a nonzero span even when every observation is constant.
+        lower, upper = self.ax.get_ylim()
+        step = 0.10 * (upper - lower)
+        data_top = max(float(values.max()) for values in self._group_values.values())
+        for level, (left, right, label) in enumerate(sorted(marks, key=lambda mark: mark[1] - mark[0]), 1):
+            height = data_top + step * level
+            self.ax.plot([left, right], [height, height], color=PAPER.plot_fg, linewidth=1.2)
+            self.ax.text((left + right) / 2, height + 0.12 * step, label, ha="center", va="bottom",
+                         color=PAPER.plot_fg, fontsize=12, clip_on=True)
+        self.ax.set_ylim(lower, height + step)
 
     def prepare_stats_data(self, current_tab) -> None:
         groups = []

@@ -1,5 +1,6 @@
 import json
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -8,8 +9,13 @@ import numpy as np
 from matplotlib.colors import to_hex
 from matplotlib.figure import Figure
 
-from medusa_analyzer.backend.experiments.group_comparison import analyze_plot_statistics, prepare_plot_statistics
-from medusa_analyzer.frontend.widgets.plots import BasePlot, PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot
+from medusa_analyzer.backend.experiments.group_comparison import (
+    PairwiseComparison, StatisticsReport, analyze_plot_statistics, prepare_plot_statistics,
+)
+from medusa_analyzer.backend.experiments.group_comparison_methods import TestResult as ContrastResult
+from medusa_analyzer.frontend.widgets.plots import (
+    BasePlot, PlotDataIndex, PreparedGroupData, PreparedObservation, PreparedPlotData, PSDPlot, ScatterPlot, ViolinPlot,
+)
 from medusa_analyzer.frontend.widgets.plots import base_plot
 from medusa_analyzer.frontend.widgets.plots.array_cache import ArrayCache
 
@@ -325,6 +331,45 @@ class PublicationPlotTests(unittest.TestCase):
         np.testing.assert_array_equal(points[:, 1], plot._group_values["A"])
         plot.draw()
         np.testing.assert_array_equal(points, ax.collections[1].get_offsets())
+
+    def test_violin_uses_only_adjusted_post_hoc_p_values(self):
+        """Place lines by group ID and apply strict thresholds to the adjusted p-value."""
+        groups = [
+            PreparedGroupData(f"g{index}", f"Group {index}", None, [
+                PreparedObservation(f"sub-{index}{subject}", np.asarray(float(index + subject)))
+                for subject in range(3)
+            ])
+            for index in range(4)
+        ]
+        data = PreparedPlotData("mean", "alpha", "between", "subject", groups)
+        preview = prepare_plot_statistics(data)
+        pairs = (
+            PairwiseComparison("g0", "g1", ContrastResult("Welch", "t", p_value=.02), .06),
+            PairwiseComparison("g0", "g2", ContrastResult("Welch", "t", p_value=.008), .03),
+            PairwiseComparison("g0", "g3", ContrastResult("Welch", "t", p_value=.004), .01),
+            PairwiseComparison("g1", "g2", ContrastResult("Welch", "t", p_value=.001)),
+            PairwiseComparison("g1", "g3", ContrastResult("Welch", "t", p_value=.002), .005),
+            PairwiseComparison("g2", "g3", ContrastResult("Welch", "t", p_value=.03), .05),
+        )
+        report = StatisticsReport(preview, "means", .05, ContrastResult("Welch ANOVA", "F", p_value=.001), pairs)
+        ax = Figure().subplots()
+        plot = ViolinPlot(ax, {"plot_stats": True, "plot_boxplot": False, "plot_median_line": False})
+        plot.load_prepared_data(data)
+        plot.draw(report=report)
+        self.assertEqual([(text.get_position()[0], text.get_text()) for text in ax.texts],
+                         [(1, "*"), (2, "**"), (1.5, "*")])
+        heights = []
+        for line, endpoints in zip(ax.lines, ([0, 2], [1, 3], [0, 3]), strict=True):
+            np.testing.assert_array_equal(line.get_xdata(), endpoints)
+            start, end = line.get_ydata()
+            self.assertEqual(start, end)
+            self.assertGreater(start, 5)
+            heights.append(start)
+        self.assertTrue(heights[0] < heights[1] < heights[2] < ax.get_ylim()[1])
+
+        plot.draw(report=replace(report, pairwise=()))
+        self.assertEqual(len(ax.lines), 0)
+        self.assertEqual(len(ax.texts), 0)
 
 
 if __name__ == "__main__":

@@ -25,7 +25,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, Signal, Slot
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QHBoxLayout,
     QHeaderView, QLabel, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
@@ -67,6 +67,8 @@ def _normality_text(preview: StatisticsPreview) -> str:
 
 class GroupComparisonDialog(QDialog):
     """Show diagnostics before enabling test selection and report download."""
+
+    report_ready = Signal(object)
 
     def __init__(self, parent: QWidget, data: PreparedPlotData, *, derivatives_path: str | None):
         """Open on the prepared plot snapshot and start its initial diagnostics."""
@@ -278,13 +280,14 @@ class GroupComparisonDialog(QDialog):
 
     @Slot(object)
     def _show_report(self, report: StatisticsReport) -> None:
-        """Replace the settings with the backend's selectable text report."""
+        """Show the selectable report and emit its structured result to the plot."""
         self._settings.hide()
         self.run_button.hide()
         self.report_view.setPlainText(report.text)
         self.report_view.show()
         self.download_button.show()
         self._status.clear()
+        self.report_ready.emit(report)
 
     @Slot()
     def _download_report(self) -> None:

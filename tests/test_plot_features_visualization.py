@@ -10,8 +10,9 @@ from PySide6.QtTest import QTest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from matplotlib.figure import Figure
 from PySide6.QtWidgets import (QApplication, QDialog, QDoubleSpinBox, QFileDialog, QLabel, QMessageBox,
-    QPushButton, QScrollArea, QSplitter, QToolBar)
+    QLineEdit, QPushButton, QScrollArea, QSpinBox, QSplitter, QToolBar)
 
 from medusa_analyzer.frontend.experiments import create_experiment_page, discover_experiments
 from medusa_analyzer.frontend.widgets.plots import base_plot
@@ -113,11 +114,14 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
             "plot_features_config": {"preprocessing": {
                 "selected_frequency_bands": [{"id": "alpha", "title": "Alpha"}]}},
         }
-        widget = PlotFeaturesVisualizationWidget({}, _defaults(), state)
+        path = Path(visualization_module.__file__).parents[1] / "defaults.json"
+        widget = PlotFeaturesVisualizationWidget({}, json.loads(path.read_text(encoding="utf-8")), state)
         self.addCleanup(widget.close)
+        tab = widget.feature_tabs["absolute_band_power"]
+        tab["plot_combo"].setCurrentIndex(tab["plot_combo"].findData("violin"))
         widget.show()
         self.wait_for_plot(widget)
-        return widget, widget.feature_tabs["absolute_band_power"]
+        return widget, tab
 
     def test_violin_report_shows_normality_first_and_downloads_markdown(self):
         """Use the latest drawn samples for the chosen rank test and download the report."""
@@ -156,6 +160,79 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
                 dialog.download_button.click()
             self.assertEqual(path.read_text(encoding="utf-8"), report + "\n")
             dialog.close()
+
+    def test_violin_plot_statistics_uses_report_and_redraws_with_editable_thresholds(self):
+        """Draw marks from the report, reuse it for styling, and discard it for new samples."""
+        with TemporaryDirectory() as folder:
+            widget, tab = self.make_violin_comparison(Path(folder))
+            controls = tab["dynamic_controls"]
+            checkbox = controls["plot_stats"]["control"]
+            one_star = controls["stats_one_star_p"]["control"]
+            two_stars = controls["stats_two_star_p"]["control"]
+            self.assertFalse(checkbox.isChecked())
+            self.assertAlmostEqual(one_star.value(), .05)
+            self.assertAlmostEqual(two_stars.value(), .01)
+
+            def marks():
+                """Read significance labels from the live figure."""
+                return [item.get_text() for item in tab["figure"].axes[0].texts if item.get_text() in {"*", "**"}]
+
+            checkbox.setChecked(True)
+            self.wait_for_plot(widget)
+            self.assertIn("Run Report stats", tab["statistics_status"].text())
+            self.assertEqual(marks(), [])
+            tab["report_action"].trigger()
+            dialog = tab["page"].findChild(visualization_module.GroupComparisonDialog)
+            self.wait_until(dialog.method.isEnabled)
+            dialog.method.setCurrentIndex(dialog.method.findData("ranks"))
+            dialog.run_button.click()
+            self.wait_until(dialog.report_view.isVisible)
+            self.wait_for_plot(widget)
+            dialog.close()
+            self.assertEqual(marks(), ["*"])
+            saved_report = tab["comparison_report"][1]
+
+            two_stars.setValue(.04)
+            self.wait_for_plot(widget)
+            self.assertEqual(marks(), ["**"])
+            self.assertIs(tab["comparison_report"][1], saved_report)
+            checkbox.setChecked(False)
+            self.wait_for_plot(widget)
+            self.assertEqual(marks(), [])
+            checkbox.setChecked(True)
+            self.wait_for_plot(widget)
+            self.assertEqual(marks(), ["**"])
+
+            path = Path(folder) / "significance.png"
+            save_figure = Figure.savefig
+
+            def choose_png(export_dialog):
+                """Set the output path and confirm the export settings."""
+                export_dialog.findChild(QLineEdit).setText(str(path))
+                export_dialog.findChild(QSpinBox).setValue(80)
+                return QDialog.DialogCode.Accepted
+
+            def save_with_marks(figure, *args, **kwargs):
+                """Check that the exported copy of the figure still has its marks."""
+                self.assertIn("**", [item.get_text() for item in figure.axes[0].texts])
+                return save_figure(figure, *args, **kwargs)
+
+            with (patch.object(QDialog, "exec", choose_png), patch.object(Figure, "savefig", save_with_marks)):
+                tab["export_button"].click()
+            self.assertFalse(QImage(str(path)).isNull())
+
+            one_star.setValue(.03)
+            self.wait_for_plot(widget)
+            self.assertEqual(marks(), [])
+            self.assertEqual(tab["statistics_status"].property("status"), "error")
+            one_star.setValue(.05)
+            self.wait_for_plot(widget)
+            self.assertEqual(marks(), ["**"])
+            widget._select_channels(tab["channel_table"], [0])
+            self.wait_for_plot(widget)
+            self.assertEqual(marks(), [])
+            self.assertIsNone(tab["comparison_report"])
+            self.assertIn("Run Report stats", tab["statistics_status"].text())
 
     def test_violin_covariates_use_file_picker_and_refresh_residual_diagnostics(self):
         """Show a TSV error, then pass typed covariates to the adjusted analysis."""
@@ -273,7 +350,7 @@ class PlotFeaturesVisualizationWidgetTests(unittest.TestCase):
         plots.tabs.currentChanged.connect(lambda _: events.append(("tab", spinner.isVisible() and spinner.timer.isActive())))
         with (
             patch.object(spinner, "paintEvent", wraps=spinner.paintEvent) as paint,
-            patch.object(plots, "_draw_feature_plot", side_effect=lambda *args:
+            patch.object(plots, "_draw_feature_plot", side_effect=lambda *args, **kwargs:
                          events.append(("draw", plots.feature_tabs["psd"]["loading"].isVisible()))),
         ):
             page.stack.currentChanged.connect(lambda _: events.append(("switch", paint.called)))

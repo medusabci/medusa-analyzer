@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox,
     QScrollArea, QSizePolicy, QSpinBox, QSplitter, QTableWidget, QTabWidget, QVBoxLayout,
     QWidget)
 
+from medusa_analyzer.backend.experiments.group_comparison import StatisticsReport
 from medusa_analyzer.frontend.widgets.loading_overlay import LoadingOverlay
 from medusa_analyzer.frontend.widgets.selection_status import SelectionStatus
 from medusa_analyzer.frontend.widgets.plot_style import PAPER, publication_style
@@ -24,7 +25,7 @@ from medusa_analyzer.frontend.widgets.plot_workflow.channel_selection import bui
 from medusa_analyzer.frontend.widgets.plot_workflow.export_dialog import add_figure_header, export_plot
 from medusa_analyzer.frontend.widgets.plots.base_plot import _prepare_grouped_plot_data
 from medusa_analyzer.frontend.widgets.plots import (BasePlot, ConnectivityPlot, GraphComparisonPlot,
-    PlotDataIndex, PSDPlot, ScatterPlot, ViolinPlot)
+    PlotDataIndex, PreparedPlotData, PSDPlot, ScatterPlot, ViolinPlot)
 
 from .group_comparison_dialog import GroupComparisonDialog
 
@@ -274,6 +275,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         dynamic_layout.setVerticalSpacing(8)
         visualization_layout.addWidget(visualization_title)
         visualization_layout.addWidget(dynamic_widget)
+        statistics_status = SelectionStatus()
+        visualization_layout.addWidget(statistics_status)
         visualization_layout.addStretch()
 
         options_tabs.addTab(general_tab, "General options")
@@ -325,6 +328,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
             "last_export": {},
             "report_action": report_action,
             "report_data": None,
+            "comparison_report": None,
+            "statistics_status": statistics_status,
         }
 
         stored = self.state.get("plot_feature_configs", {}).get(feature_id, {})
@@ -414,8 +419,8 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 layout.addWidget(control, row, 1)
             elif param_type == "float":
                 control = QDoubleSpinBox()
+                control.setDecimals(int(param.get("decimals", 3)))
                 control.setRange(float(param.get("min", -999999.0)), float(param.get("max", 999999.0)))
-                control.setDecimals(3)
                 control.setSingleStep(float(param.get("step", 0.1)))
                 control.setValue(float(value))
                 control.valueChanged.connect(lambda _value, feature=feature_id: self._sync_feature_config(feature))
@@ -729,13 +734,16 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         ax = figure.add_subplot(111)
         try:
             if error is None:
-                self._draw_feature_plot(ax, config, data)
+                report = self._comparison_for_plot(tab, config)
+                self._draw_feature_plot(ax, config, data, report=report)
         except Exception as exc:
             error = str(exc)
         finally:
             tab["loading"].hide()
 
         if error is not None:
+            tab["comparison_report"] = None
+            tab["statistics_status"].clear()
             figure.clear()
             ax = figure.add_subplot(111)
             self._draw_empty_plot(ax, config["visualization"], error)
@@ -747,7 +755,32 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         tab["report_data"] = data["y"] if plot_id == "violin" and error is None else None
         tab["report_action"].setEnabled(bool(plot_id) and (plot_id != "violin" or tab["report_data"] is not None))
 
-    def _draw_feature_plot(self, ax, config, data):
+    def _comparison_for_plot(self, tab: dict, config: dict) -> StatisticsReport | None:
+        """Use a report only for its data request and valid display thresholds.
+
+        MEDUSA Analyzer Dependencies:
+        - medusa_analyzer.frontend.widgets.plots.violin_plot.ViolinPlot.significance_thresholds:
+          Validates the annotation thresholds used by the renderer.
+        """
+        status = tab["statistics_status"]
+        status.clear()
+        violin = config["plot_type"] == "violin"
+        cached = tab["comparison_report"]
+        if cached is not None and (not violin or cached[0] != self._prepared_request):
+            tab["comparison_report"] = cached = None
+
+        visualization = config["visualization"]
+        if not violin or not visualization.get("plot_stats"):
+            return None
+        if ViolinPlot.significance_thresholds(visualization) is None:
+            status.set_status("error", "Two asterisks must use a smaller p-value threshold than one asterisk.")
+        elif cached is None:
+            status.set_status("info", "Run Report stats to display comparisons for this violin.")
+        else:
+            return cached[1]
+        return None
+
+    def _draw_feature_plot(self, ax, config, data, *, report: StatisticsReport | None = None):
         """Draw prepared data on the Qt thread. No file reads or group reductions here."""
         plot_id = config["plot_type"]
         visualization = config["visualization"]
@@ -778,7 +811,11 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
                 raise ValueError("No observations found for this feature, band and selection.")
             plot = plot_class(ax, visualization)
             plot.load_prepared_data(data["y"])
-            plot.draw(data["y"].colors_by_name())
+            colors = data["y"].colors_by_name()
+            if plot_id == "violin":
+                plot.draw(colors, report=report)
+            else:
+                plot.draw(colors)
 
     def _draw_empty_plot(self, ax, visualization: dict[str, Any], message: str) -> None:
         title = str(visualization.get("title") or "")
@@ -833,9 +870,20 @@ class PlotFeaturesVisualizationWidget(QScrollArea):
         if plot_id != "violin":
             QMessageBox.information(self, "Report stats", "Statistics are unavailable for this plot type.")
         elif tab["report_data"] is not None:
-            dialog = GroupComparisonDialog(tab["page"], tab["report_data"],
+            data = tab["report_data"]
+            dialog = GroupComparisonDialog(tab["page"], data,
                                            derivatives_path=self.state.get("derivatives_path") or None)
+            dialog.report_ready.connect(lambda report: self._cache_comparison_report(feature_id, data, report))
             dialog.open()
+
+    def _cache_comparison_report(self, feature_id: str, data: PreparedPlotData, report: StatisticsReport) -> None:
+        """Attach the completed report to the data request that opened its dialog."""
+        tab = self.feature_tabs.get(feature_id)
+        if feature_id != self._current_feature_id() or tab is None or tab["report_data"] is not data:
+            return
+        tab["comparison_report"] = self._prepared_request, report
+        if self.state["plot_feature_configs"][feature_id]["visualization"].get("plot_stats"):
+            self._schedule_current_feature_draw()
 
     def _available_plots_for_feature(self, feature_id: str) -> list[dict[str, Any]]:
         config_data = self.state.get("plot_features_config")
